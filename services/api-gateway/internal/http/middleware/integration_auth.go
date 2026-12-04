@@ -10,11 +10,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/freight-platform/api-gateway/internal/platform/httpredirect"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	apperrors "github.com/freight-platform/api-gateway/internal/platform/errors"
+	"github.com/freight-platform/api-gateway/internal/platform/httpredirect"
 	"github.com/freight-platform/api-gateway/internal/platform/respond"
 	"github.com/freight-platform/shared-go/clientip"
 	"github.com/freight-platform/shared-go/integrationauth"
@@ -124,8 +124,8 @@ func verifyAPIKeyViaIdentity(ctx context.Context, cfg IntegrationAuthConfig, tok
 	if strings.TrimSpace(cfg.IdentityInternalURL) == "" {
 		return integrationauth.AuthenticatedContext{}, integrationauth.ErrInvalidCredentials
 	}
-	body, _ := json.Marshal(map[string]string{"bearer": token})
 	baseURL := strings.TrimRight(cfg.IdentityInternalURL, "/")
+	body, _ := json.Marshal(map[string]string{"bearer": token})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/internal/v1/integrations/auth/verify-bearer", bytes.NewReader(body))
 	if err != nil {
 		return integrationauth.AuthenticatedContext{}, err

@@ -13,14 +13,14 @@ import (
 const redirectLimit = 10
 
 // ErrRejected means the next hop is not on the configured origin.
-// The text is static so a tenant, credential, or target URL cannot leak.
+// The error text is static so a tenant, credential, or target URL cannot leak through it.
 var ErrRejected = errors.New("downstream redirect rejected")
 
-// ErrLimit is the same ceiling as net/http's default redirect policy.
+// ErrLimit means the hop count reached the same ceiling as net/http's default policy.
 var ErrLimit = errors.New("downstream redirect limit exceeded")
 
-// pinnedHeaders are copied from the server-owned request before any caller
-// CheckRedirect runs. Later hops restore that snapshot and do not read via.
+// pinnedHeaders are restored from the server-owned request on an allowed hop
+// and removed before a rejected hop returns. They are not read from via.
 var pinnedHeaders = []string{
 	"X-Tenant-ID",
 	"X-User-ID",
@@ -44,12 +44,12 @@ type trustedSnapshot struct {
 	values []string
 }
 
-// Do sends req through a shallow copy of client. The caller's Client is not
-// modified, so a client shared by several downstreams cannot carry one
-// service's redirect policy or headers into another.
+// Do sends req with a shallow copy of client. The caller's Client, including a
+// client shared by several downstreams, is not modified.
 //
-// Redirects are followed only while every hop stays on baseURL's origin.
-// The trusted header snapshot is taken from req before CheckRedirect runs.
+// Redirects are followed only when every hop stays on baseURL's origin.
+// Trusted headers are copied from req before CheckRedirect runs. A later hop
+// restores that snapshot and does not read via, which a caller hook can mutate.
 func Do(client *http.Client, baseURL string, req *http.Request) (*http.Response, error) {
 	if client == nil || req == nil {
 		return nil, ErrRejected
