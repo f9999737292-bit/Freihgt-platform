@@ -25,6 +25,13 @@ func NewClient(httpClient *http.Client, baseURL string) *Client {
 	}
 }
 
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	if c == nil || c.httpClient == nil || req == nil {
+		return nil, httpredirect.ErrRejected
+	}
+	return httpredirect.Do(c.httpClient, c.baseURL, req)
+}
+
 type RequestContext struct {
 	TenantID  string
 	UserID    string
@@ -158,13 +165,6 @@ func (c *Client) doJSONWithIdempotency(ctx context.Context, reqCtx RequestContex
 		return json.RawMessage("{}"), resp.StatusCode, nil
 	}
 	return json.RawMessage(raw), resp.StatusCode, nil
-}
-
-func (c *Client) do(req *http.Request) (*http.Response, error) {
-	if c == nil || c.httpClient == nil || req == nil {
-		return nil, httpredirect.ErrRejected
-	}
-	return httpredirect.Do(c.httpClient, c.baseURL, req)
 }
 
 func (c *Client) doJSON(ctx context.Context, reqCtx RequestContext, method, path string, body []byte) (json.RawMessage, int, error) {

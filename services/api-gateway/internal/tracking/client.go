@@ -31,6 +31,13 @@ func NewClient(httpClient *http.Client, baseURL, internalToken string) *Client {
 	}
 }
 
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	if c == nil || c.httpClient == nil || req == nil {
+		return nil, httpredirect.ErrRejected
+	}
+	return httpredirect.Do(c.httpClient, c.baseURL, req)
+}
+
 type Summary struct {
 	ShipmentID           string             `json:"shipmentId"`
 	TrackingStatus       string             `json:"trackingStatus"`
@@ -216,13 +223,6 @@ func (c *Client) IngestDriverLocation(ctx context.Context, tenantID, requestID, 
 		return nil, resp.StatusCode, err
 	}
 	return json.RawMessage(raw), resp.StatusCode, nil
-}
-
-func (c *Client) do(req *http.Request) (*http.Response, error) {
-	if c == nil || c.httpClient == nil || req == nil {
-		return nil, httpredirect.ErrRejected
-	}
-	return httpredirect.Do(c.httpClient, c.baseURL, req)
 }
 
 type summaryDTO struct {
