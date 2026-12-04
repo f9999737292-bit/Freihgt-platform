@@ -147,7 +147,7 @@ func TestRF001_010_ConcurrentSubmitLimitedPool(t *testing.T) {
 	}
 
 	// RF-008 tenant isolation: foreign tenant cannot submit/read this response path.
-	_, err := env.crSvc.Submit(ctx, fix.CrossTenant, event.ID, fix.CarrierID, ws.Response.SaveVersion, uuid.NewString())
+	_, err = env.crSvc.Submit(ctx, fix.CrossTenant, event.ID, fix.CarrierID, ws.Response.SaveVersion, uuid.NewString())
 	if err == nil {
 		t.Fatal("RF-008 foreign tenant submit must be denied")
 	}
