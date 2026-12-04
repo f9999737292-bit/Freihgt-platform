@@ -61,15 +61,13 @@ func TestRF001_010_ConcurrentSubmitLimitedPool(t *testing.T) {
 		var mu sync.Mutex
 		var wins, fails int
 		var firstErr error
+		const sharedKey = "rf-shared-key"
 		for i := 0; i < 4; i++ {
 			wg.Add(1)
-			go func(i int) {
+			go func() {
 				defer wg.Done()
-				key := "rf-submit-" + uuid.NewString()
-				if i == 0 {
-					key = "rf-shared-key"
-				}
-				_, err := env.crSvc.Submit(ctx, fix.CarrierAct, event.ID, fix.CarrierID, ws.Response.SaveVersion, key)
+				// Same idempotency key: one business mutation, others replay/conflict (RF-007).
+				_, err := env.crSvc.Submit(ctx, fix.CarrierAct, event.ID, fix.CarrierID, ws.Response.SaveVersion, sharedKey)
 				mu.Lock()
 				defer mu.Unlock()
 				if err == nil {
@@ -80,7 +78,7 @@ func TestRF001_010_ConcurrentSubmitLimitedPool(t *testing.T) {
 						firstErr = err
 					}
 				}
-			}(i)
+			}()
 		}
 		wg.Wait()
 		mu.Lock()
