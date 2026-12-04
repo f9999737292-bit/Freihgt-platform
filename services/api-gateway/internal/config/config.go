@@ -67,6 +67,11 @@ type Config struct {
 	RfxExcelExchangeEnabled     bool
 	IntegrationAuthEnabled      bool
 	IntegrationRateLimitPerMin  int
+	// WriteAuthority issues Ed25519 document write grants (CP-02B A1).
+	// Default Enabled=false preserves PR #408 deny-by-default downstream.
+	WriteAuthorityEnabled       bool
+	WriteAuthorityGatewayKID    string
+	WriteAuthorityGatewayKeyPEM string
 }
 
 func Load() (Config, error) {
@@ -219,9 +224,17 @@ func Load() (Config, error) {
 		RfxExcelExchangeEnabled:     parseBool(getEnv("RFX_EXCEL_EXCHANGE_ENABLED", "false")),
 		IntegrationAuthEnabled:      integrationAuthEnabled,
 		IntegrationRateLimitPerMin:  intEnv("INTEGRATION_RATE_LIMIT_PER_MIN", 60),
+		WriteAuthorityEnabled:       parseBool(getEnv("WRITE_AUTHORITY_ENABLED", "false")),
+		WriteAuthorityGatewayKID:    strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_KID")),
+		WriteAuthorityGatewayKeyPEM: strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM")),
 	}
 	if err := validateAnalyticsGatewayCaller(cfg.AnalyticsGatewayCallerToken, cfg.InternalServiceToken); err != nil {
 		return Config{}, err
+	}
+	if cfg.WriteAuthorityEnabled {
+		if cfg.WriteAuthorityGatewayKID == "" || cfg.WriteAuthorityGatewayKeyPEM == "" {
+			return Config{}, fmt.Errorf("WRITE_AUTHORITY_GATEWAY_KID and WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM are required when WRITE_AUTHORITY_ENABLED=true")
+		}
 	}
 	return cfg, nil
 }
