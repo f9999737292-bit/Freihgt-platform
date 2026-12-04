@@ -20,16 +20,24 @@ import (
 
 // IssuerMiddleware attaches document write grants for allowlisted gateway operations.
 type IssuerMiddleware struct {
-	enabled   bool
-	issuer    *writeauthority.Issuer
-	identity  *companycontext.IdentityClient
-	authority ResourceAuthority
-	clock     writeauthority.Clock
+	enabled     bool
+	issuer      *writeauthority.Issuer
+	identity    *companycontext.IdentityClient
+	authority   ResourceAuthority
+	permissions PermissionAuthority
+	clock       writeauthority.Clock
 }
 
-func NewIssuerMiddleware(enabled bool, registry *writeauthority.KeyRegistry, identity *companycontext.IdentityClient, authority ResourceAuthority) (*IssuerMiddleware, error) {
+func NewIssuerMiddleware(enabled bool, registry *writeauthority.KeyRegistry, identity *companycontext.IdentityClient, authority ResourceAuthority, permissions PermissionAuthority) (*IssuerMiddleware, error) {
 	if authority == nil {
 		authority = UnavailableAuthority{}
+	}
+	if permissions == nil {
+		if identity != nil {
+			permissions = NewIdentityPermissionAuthority(identity)
+		} else {
+			permissions = DenyPermissionAuthority{}
+		}
 	}
 	var iss *writeauthority.Issuer
 	var err error
@@ -40,16 +48,40 @@ func NewIssuerMiddleware(enabled bool, registry *writeauthority.KeyRegistry, ide
 		}
 	}
 	return &IssuerMiddleware{
-		enabled:   enabled,
-		issuer:    iss,
-		identity:  identity,
-		authority: authority,
-		clock:     writeauthority.SystemClock(),
+		enabled:     enabled,
+		issuer:      iss,
+		identity:    identity,
+		authority:   authority,
+		permissions: permissions,
+		clock:       writeauthority.SystemClock(),
 	}, nil
+}
+
+// StripClientWriteGrant removes any client-supplied write grant header values.
+// Safe for duplicate and mixed-case header names (net/http canonicalization).
+func StripClientWriteGrant(header http.Header) {
+	if header == nil {
+		return
+	}
+	header.Del(writeauthority.HeaderWriteGrant)
+}
+
+// ClientGrantStripMiddleware removes untrusted client grants at the trusted gateway entry boundary
+// before routing, independent of issuer enabled state.
+func ClientGrantStripMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		StripClientWriteGrant(r.Header)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// J-002/J-003: strip untrusted grant on every documents path before any branch or next.
+		if isDocumentsPath(r.URL.Path) {
+			StripClientWriteGrant(r.Header)
+		}
+
 		if !isDocumentWrite(r.Method, r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
@@ -62,7 +94,7 @@ func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 
 		gwmiddleware.StripUntrustedIdentityHeaders(r.Header)
 		companycontext.StripUntrustedCompanyHeaders(r.Header)
-		r.Header.Del(writeauthority.HeaderWriteGrant)
+		StripClientWriteGrant(r.Header)
 
 		if !m.enabled {
 			// A1 default: leave PR #408 deny path unchanged.
@@ -100,6 +132,23 @@ func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 		if !membershipOK {
 			// PLATFORM_ADMIN cross-company remains DEFAULT_DENY.
 			respond.Error(w, apperrors.Forbidden("company membership required"))
+			return
+		}
+
+		perm, ok := permissionForOperation(op)
+		if !ok || perm == "" {
+			respond.Error(w, apperrors.Forbidden("document write permission is unknown"))
+			return
+		}
+		reqCtx := routeauth.RequestContext{TenantID: ac.TenantID, UserID: ac.UserID, AuthToken: ac.AuthToken}
+		hasPerm, permErr := m.permissions.HasPermission(r.Context(), reqCtx, ac.UserID, companyID, perm)
+		if permErr != nil {
+			respond.Error(w, m.mapAuthorityError(permErr))
+			return
+		}
+		if !hasPerm {
+			// Membership does not replace RBAC permission.
+			respond.Error(w, apperrors.Forbidden("document write permission denied"))
 			return
 		}
 
@@ -149,6 +198,19 @@ func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 	})
 }
 
+func (m *IssuerMiddleware) mapAuthorityError(err error) error {
+	switch {
+	case errors.Is(err, routeauth.ErrIdentityUnauthorized):
+		return apperrors.Unauthorized("invalid or expired token")
+	case errors.Is(err, routeauth.ErrIdentityForbidden):
+		return apperrors.Forbidden("insufficient permission")
+	case errors.Is(err, ErrPermissionAuthorityUnavailable):
+		return apperrors.AuthDependencyUnavailable("permission authority is temporarily unavailable")
+	default:
+		return apperrors.AuthDependencyUnavailable("authentication service is temporarily unavailable")
+	}
+}
+
 func (m *IssuerMiddleware) requireActiveMembership(r *http.Request, ac gwmiddleware.AuthContext, companyID string) (bool, error) {
 	if m.identity == nil {
 		return false, apperrors.AuthDependencyUnavailable("identity service is temporarily unavailable")
@@ -173,13 +235,17 @@ func (m *IssuerMiddleware) requireActiveMembership(r *http.Request, ac gwmiddlew
 	return false, nil
 }
 
+func isDocumentsPath(path string) bool {
+	return path == "/api/v1/documents" || strings.HasPrefix(path, "/api/v1/documents/")
+}
+
 func isDocumentWrite(method, path string) bool {
 	switch method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
 		return false
 	}
-	return path == "/api/v1/documents" || strings.HasPrefix(path, "/api/v1/documents/")
+	return isDocumentsPath(path)
 }
 
 func mapDocumentWrite(method, path string, body []byte) (writeauthority.Operation, writeauthority.ResourceType, *string, map[string]any, string, error) {

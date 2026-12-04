@@ -55,6 +55,8 @@ func NewRouter(log *slog.Logger, cfg config.Config, proxy *ProxyHandler, control
 	r.Use(clientip.CapturePeerMiddleware)
 	r.Use(clientip.StripSpoofableForwardedHeaders(clientIPResolver))
 	r.Use(chimiddleware.RealIP)
+	// CP-02B A1: never trust client-supplied write grants at the gateway entry boundary.
+	r.Use(writeauthorityissuer.ClientGrantStripMiddleware)
 	r.Use(sharedmiddleware.Recover(log, serviceName))
 	r.Use(sharedmiddleware.AccessLog(log, serviceName))
 	r.Use(metricsCollector.Middleware)
@@ -624,7 +626,7 @@ func newDocumentWriteAuthorityIssuer(cfg config.Config) (*writeauthorityissuer.I
 		return nil, err
 	}
 	identity := companycontext.NewIdentityClient(&http.Client{Timeout: time.Duration(cfg.ProxyTimeoutSeconds) * time.Second}, cfg.Services.Identity)
-	return writeauthorityissuer.NewIssuerMiddleware(true, reg, identity, writeauthorityissuer.UnavailableAuthority{})
+	return writeauthorityissuer.NewIssuerMiddleware(true, reg, identity, writeauthorityissuer.UnavailableAuthority{}, writeauthorityissuer.NewIdentityPermissionAuthority(identity))
 }
 
 func excelExchangeFlagMiddleware(enabled bool) func(http.Handler) http.Handler {

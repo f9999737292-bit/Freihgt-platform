@@ -37,6 +37,7 @@ var pinnedHeaders = []string{
 	"X-Actor-Kind",
 	"X-Driver-ID",
 	"X-Vehicle-ID",
+	"X-Bintrans-Write-Grant",
 }
 
 type trustedSnapshot struct {
