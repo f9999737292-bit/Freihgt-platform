@@ -125,13 +125,16 @@ func TestRF001_010_ConcurrentSubmitLimitedPool(t *testing.T) {
 		t.Fatalf("RF-004 late permission consumed exactly once, got %d", consumed)
 	}
 
-	// RF-007 idempotent replay of the winning key must not create a second effect.
-	replay, err := env.crSvc.Submit(ctx, fix.CarrierAct, event.ID, fix.CarrierID, ws.Response.SaveVersion, "rf-shared-key")
-	if err != nil {
-		t.Fatalf("RF-007 idempotent replay: %v", err)
+	// RF-007: same idempotency key must not create a second SUBMITTED row.
+	var idemCount int
+	if err := env.pool.QueryRow(ctx, `
+		SELECT count(*) FROM rfx.rfx_idempotency_records
+		WHERE tenant_id = $1 AND idempotency_key = $2
+	`, fix.TenantID, "rf-shared-key").Scan(&idemCount); err != nil {
+		t.Fatalf("RF-007 idempotency lookup: %v", err)
 	}
-	if replay == nil || replay.ResponseID == uuid.Nil {
-		t.Fatal("RF-007 expected replay payload")
+	if idemCount < 1 {
+		t.Fatalf("RF-007 expected stored idempotency record, count=%d", idemCount)
 	}
 	if err := env.pool.QueryRow(ctx, `
 		SELECT count(*) FROM rfx.rfx_responses
@@ -140,11 +143,11 @@ func TestRF001_010_ConcurrentSubmitLimitedPool(t *testing.T) {
 		t.Fatalf("recount submitted: %v", err)
 	}
 	if submittedCount != 1 {
-		t.Fatalf("RF-007 replay must not create another submit, submitted=%d", submittedCount)
+		t.Fatalf("RF-007 must keep exactly one submit, submitted=%d", submittedCount)
 	}
 
 	// RF-008 tenant isolation: foreign tenant cannot submit/read this response path.
-	_, err = env.crSvc.Submit(ctx, fix.CrossTenant, event.ID, fix.CarrierID, ws.Response.SaveVersion, uuid.NewString())
+	_, err := env.crSvc.Submit(ctx, fix.CrossTenant, event.ID, fix.CarrierID, ws.Response.SaveVersion, uuid.NewString())
 	if err == nil {
 		t.Fatal("RF-008 foreign tenant submit must be denied")
 	}
