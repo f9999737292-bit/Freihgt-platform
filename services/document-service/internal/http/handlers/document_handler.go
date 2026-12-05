@@ -16,6 +16,7 @@ import (
 	"github.com/freight-platform/document-service/internal/platform/respond"
 	"github.com/freight-platform/document-service/internal/repository"
 	"github.com/freight-platform/document-service/internal/service"
+	"github.com/freight-platform/document-service/internal/writegrant"
 )
 
 type DocumentHandler struct {
@@ -323,6 +324,13 @@ func decodeJSONBody(r *http.Request, dest any) error {
 }
 
 func trustedTenantID(r *http.Request) (uuid.UUID, error) {
+	if verified, ok := writegrant.From(r.Context()); ok {
+		id, err := uuid.Parse(verified.Claims.TenantID)
+		if err != nil || id == uuid.Nil {
+			return uuid.Nil, apperrors.Forbidden("document write subject is not authorized")
+		}
+		return id, nil
+	}
 	raw := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
 	if raw == "" {
 		return uuid.Nil, apperrors.Unauthorized("trusted tenant context is required")

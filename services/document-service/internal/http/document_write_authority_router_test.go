@@ -192,6 +192,7 @@ func writeRouter(t *testing.T) http.Handler {
 		service.NewCarrierDocumentService(nil, nil),
 		nil,
 		internalauth.Config{Token: writeToken, Environment: "test"},
+		nil,
 	)
 }
 

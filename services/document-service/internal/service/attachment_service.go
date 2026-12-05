@@ -15,6 +15,8 @@ import (
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
 	"github.com/freight-platform/document-service/internal/platform/storage"
 	"github.com/freight-platform/document-service/internal/repository"
+	"github.com/freight-platform/document-service/internal/writegrant"
+	"github.com/freight-platform/shared-go/writeauthority"
 )
 
 type attachmentPersistence interface {
@@ -35,11 +37,19 @@ type attachmentPersistence interface {
 }
 
 type AttachmentService struct {
-	docs     DocumentStore
-	store    storage.ObjectStore
-	repo     attachmentPersistence
-	verifier SignatureVerifier
-	maxByte  int64
+	docs          DocumentStore
+	store         storage.ObjectStore
+	repo          attachmentPersistence
+	verifier      SignatureVerifier
+	maxByte       int64
+	enforceGrants bool
+}
+
+// RequireVerifiedWrites closes protected attachment writes that have no verified grant.
+func (s *AttachmentService) RequireVerifiedWrites() {
+	if s != nil {
+		s.enforceGrants = true
+	}
 }
 
 func NewAttachmentService(docs DocumentStore, store storage.ObjectStore, repo *repository.AttachmentRepository) *AttachmentService {
@@ -58,10 +68,20 @@ type CreateAttachmentInput struct {
 }
 
 func (s *AttachmentService) Create(ctx context.Context, documentID uuid.UUID, in CreateAttachmentInput) (*domain.Attachment, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentAttachmentCreate); err != nil {
+		return nil, err
+	}
 	if documentID == uuid.Nil || in.TenantID == uuid.Nil {
 		return nil, apperrors.Validation("document and tenant are required", nil)
 	}
-	if _, err := s.docs.GetByIDAndTenant(ctx, documentID, in.TenantID); err != nil {
+	doc, err := s.docs.GetByIDAndTenant(ctx, documentID, in.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentAttachmentCreate, documentID, in.TenantID, doc.OwnerCompanyID); err != nil {
 		return nil, err
 	}
 	if in.DocumentVersionID != nil {
@@ -106,6 +126,20 @@ func (s *AttachmentService) Create(ctx context.Context, documentID uuid.UUID, in
 	sum := domain.SHA256Hex(content)
 	if clientHash != "" && clientHash != sum {
 		return nil, apperrors.Validation("client checksum does not match file bytes", map[string]any{"field": "sha256"})
+	}
+	if verified, ok := writegrant.From(ctx); ok {
+		if pin := writegrant.Pin(verified.Claims, writeauthority.PinContentSHA256); pin != "" && pin != sum {
+			return nil, apperrors.Validation("actual file checksum does not match", map[string]any{"field": "sha256"})
+		}
+		if sizePin := writegrant.Pin(verified.Claims, writeauthority.PinByteSize); sizePin != "" && sizePin != itoa64(int64(len(content))) {
+			return nil, apperrors.Validation("actual file size does not match", map[string]any{"field": "byte_size"})
+		}
+		if verified.Replay {
+			if replay != nil {
+				return replay, nil
+			}
+			return nil, apperrors.Conflict("write grant already spent", nil)
+		}
 	}
 	if replay != nil {
 		if replay.DocumentID == documentID && replay.SHA256 == sum && replay.FileName == fileName {
@@ -193,9 +227,30 @@ func (s *AttachmentService) OpenFinalized(ctx context.Context, tenantID, documen
 }
 
 func (s *AttachmentService) Finalize(ctx context.Context, tenantID, documentID, attachmentID uuid.UUID, actor *uuid.UUID) (*domain.Attachment, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentAttachmentFinalize); err != nil {
+		return nil, err
+	}
 	current, err := s.Get(ctx, tenantID, documentID, attachmentID)
 	if err != nil {
 		return nil, err
+	}
+	doc, err := s.docs.GetByIDAndTenant(ctx, documentID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentAttachmentFinalize, documentID, tenantID, doc.OwnerCompanyID); err != nil {
+		return nil, err
+	}
+	if verified, ok := writegrant.From(ctx); ok {
+		if writegrant.Pin(verified.Claims, writeauthority.PinAttachmentID) != attachmentID.String() || writegrant.Pin(verified.Claims, writeauthority.PinDocumentID) != documentID.String() {
+			return nil, apperrors.Forbidden("document write resource is not authorized")
+		}
+		if verified.Replay && current.Status == domain.AttachmentStatusFinalized {
+			return current, nil
+		}
 	}
 	if current.Status == domain.AttachmentStatusFinalized {
 		return current, nil

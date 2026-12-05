@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestStandMigrationHead000105(t *testing.T) {
+func TestStandMigrationHead000107(t *testing.T) {
 	dir := filepath.Join(standRepoRoot(t), "infrastructure", "migrations")
 	files, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
 	if err != nil {
@@ -30,7 +30,7 @@ func TestStandMigrationHead000105(t *testing.T) {
 		}
 	}
 	last := filepath.Base(files[len(files)-1])
-	if !strings.HasPrefix(last, "000105_") {
+	if !strings.HasPrefix(last, "000107_") {
 		t.Fatalf("migration head %s", last)
 	}
 }

@@ -118,16 +118,16 @@ class StaticQueueTests(unittest.TestCase):
         self.assertIn("FOR UPDATE SKIP LOCKED", source)
         self.assertNotIn("app.tenant_id", source)
 
-    def test_platform_migration_head_stays_000105(self) -> None:
+    def test_platform_migration_head_is_000107(self) -> None:
         root = Path(__file__).resolve().parents[3]
         files = sorted((root / "infrastructure" / "migrations").glob("*.up.sql"))
-        self.assertEqual(len(files), 105)
-        self.assertTrue(files[-1].name.startswith("000105_"))
-        self.assertEqual(list((root / "infrastructure" / "migrations").glob("000106*")), [])
+        self.assertEqual(len(files), 107)
+        self.assertTrue(files[-1].name.startswith("000107_"))
+        self.assertEqual(list((root / "infrastructure" / "migrations").glob("000108*")), [])
         guard = (root / "tests" / "bintrans-e2e-transport-flow" / "stand_guard.go").read_text(encoding="utf-8")
         contract = (root / "tests" / "bintrans-e2e-transport-flow" / "stand_contract_test.go").read_text(encoding="utf-8")
-        self.assertIn("standSchemaVersion = 105", guard)
-        self.assertIn('HasPrefix(last, "000105_")', contract)
+        self.assertIn("standSchemaVersion = 107", guard)
+        self.assertIn('HasPrefix(last, "000107_")', contract)
 
     def test_sql_enables_forced_rls_without_cascade(self) -> None:
         root = Path(__file__).resolve().parents[1] / "sql" / "autopilot_queue"
