@@ -197,6 +197,7 @@ func InsertCreateIdempotency(ctx context.Context, tx pgx.Tx, tenantID, companyID
 
 func withRuntime(ctx context.Context, tx pgx.Tx, tenantID string, fn func() error) error {
 	if err := useRuntime(ctx, tx, tenantID); err != nil {
+		_ = clearRuntime(ctx, tx)
 		return err
 	}
 	err := fn()
@@ -293,6 +294,7 @@ func useRuntime(ctx context.Context, tx pgx.Tx, tenantID string) error {
 	}
 	runtimeRoleSeen = current
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
+		_, _ = tx.Exec(ctx, `RESET ROLE`)
 		return err
 	}
 	return nil

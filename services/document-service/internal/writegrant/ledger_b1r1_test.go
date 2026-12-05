@@ -77,6 +77,7 @@ func runB1R1(t *testing.T, ctx context.Context, admin, app *pgxpool.Pool) {
 	missingGrant(t, ctx, admin, app)
 	retention(t, ctx, admin, app)
 	noPoolDeadlock(t, ctx, app)
+	roleResetAfterFailure(t, ctx, app)
 }
 
 func foreignInsertDenied(t *testing.T, ctx context.Context, app *pgxpool.Pool, ownerTenant string) {
@@ -419,6 +420,35 @@ func noPoolDeadlock(t *testing.T, ctx context.Context, app *pgxpool.Pool) {
 	})
 	if err != nil {
 		t.Fatalf("B1R1-019 %v", err)
+	}
+}
+
+func roleResetAfterFailure(t *testing.T, ctx context.Context, app *pgxpool.Pool) {
+	t.Helper()
+	conn, err := app.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := sampleClaims()
+	claims.TenantID = "not-a-uuid"
+	_, spendErr := Spend(WithVerified(ctx, Verified{Claims: claims}), tx)
+	if spendErr == nil {
+		t.Fatal("invalid tenant spend succeeded")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var user, tenant string
+	if err := conn.QueryRow(ctx, `SELECT current_user, current_setting('app.tenant_id', true)`).Scan(&user, &tenant); err != nil {
+		t.Fatal(err)
+	}
+	if user != "document_app" || strings.TrimSpace(tenant) != "" {
+		t.Fatalf("failed spend left user=%s tenant=%q", user, tenant)
 	}
 }
 
