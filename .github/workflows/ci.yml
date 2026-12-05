@@ -312,6 +312,64 @@ jobs:
             exit 1
           fi
 
+  shipment-pod-authority-c1:
+    name: shipment-pod-authority-c1
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: rfx_test
+          POSTGRES_PASSWORD: rfx_test
+          POSTGRES_DB: freight_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: true
+      REQUIRE_TEST_DATABASE: "1"
+      TEST_DATABASE_URL: postgres://rfx_test:rfx_test@localhost:5432/freight_test?sslmode=disable
+      CGO_ENABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: |
+            packages/shared-go/go.sum
+            services/shipment-service/go.sum
+
+      - name: C1 unit and race tests
+        working-directory: services/shipment-service
+        run: go test -race -count=1 -timeout 180s ./internal/podauthority ./internal/http -run 'TestC1'
+
+      - name: C1 PostgreSQL resource proof
+        working-directory: services/shipment-service
+        run: |
+          set -o pipefail
+          go test -tags=integration -count=1 -timeout 20m -v ./internal/integration/podauthority -run TestC1ShipmentResourceAuthorityPostgres | tee "$RUNNER_TEMP/c1-pod-authority.txt"
+          if grep -q -- '--- SKIP:' "$RUNNER_TEMP/c1-pod-authority.txt"; then
+            echo "required PostgreSQL integration test was skipped"
+            exit 1
+          fi
+
+      - name: C1R1 delivery lifecycle
+        working-directory: services/shipment-service
+        run: |
+          set -o pipefail
+          go test -tags=integration -count=1 -timeout 20m -v ./internal/integration/transportexecution -run TestC1R1PODLifecycle | tee "$RUNNER_TEMP/c1r1-pod-lifecycle.txt"
+          if grep -q -- '--- SKIP:' "$RUNNER_TEMP/c1r1-pod-lifecycle.txt"; then
+            echo "required PostgreSQL lifecycle test was skipped"
+            exit 1
+          fi
+
   tms-activation-runtime-postgres:
     name: tms-activation-runtime-postgres
     runs-on: ubuntu-latest
