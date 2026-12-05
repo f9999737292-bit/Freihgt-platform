@@ -72,7 +72,11 @@ func (a *IdentityPermissionAuthority) HasPermission(ctx context.Context, reqCtx 
 	for _, roleID := range matched.RoleIDs {
 		codes, err := a.identity.ListRolePermissions(ctx, reqCtx, roleID)
 		if err != nil {
-			return false, err
+			// ListRolePermissions outage must fail closed (never treat as empty allow/deny skip).
+			if errors.Is(err, routeauth.ErrIdentityUnauthorized) || errors.Is(err, routeauth.ErrIdentityForbidden) {
+				return false, err
+			}
+			return false, errors.Join(ErrPermissionAuthorityUnavailable, err)
 		}
 		for _, code := range codes {
 			if strings.EqualFold(strings.TrimSpace(code), permission) {

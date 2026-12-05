@@ -625,8 +625,17 @@ func newDocumentWriteAuthorityIssuer(cfg config.Config) (*writeauthorityissuer.I
 	if err != nil {
 		return nil, err
 	}
-	identity := companycontext.NewIdentityClient(&http.Client{Timeout: time.Duration(cfg.ProxyTimeoutSeconds) * time.Second}, cfg.Services.Identity)
-	return writeauthorityissuer.NewIssuerMiddleware(true, reg, identity, writeauthorityissuer.UnavailableAuthority{}, writeauthorityissuer.NewIdentityPermissionAuthority(identity))
+	httpClient := &http.Client{Timeout: time.Duration(cfg.ProxyTimeoutSeconds) * time.Second}
+	identity := companycontext.NewIdentityClient(httpClient, cfg.Services.Identity)
+	shipmentAuthority := writeauthorityissuer.NewShipmentAuthorityClient(httpClient, cfg.Services.Shipment, cfg.InternalServiceToken)
+	return writeauthorityissuer.NewIssuerMiddleware(
+		true,
+		reg,
+		identity,
+		shipmentAuthority,
+		writeauthorityissuer.NewIdentityPermissionAuthority(identity),
+		writeauthorityissuer.UnavailableDocumentAuthority{},
+	)
 }
 
 func excelExchangeFlagMiddleware(enabled bool) func(http.Handler) http.Handler {
