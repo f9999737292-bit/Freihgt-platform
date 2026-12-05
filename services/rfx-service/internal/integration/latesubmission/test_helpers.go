@@ -56,6 +56,13 @@ type buyerFixture struct {
 
 func setupTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return setupTestEnvWithMaxConns(t, 0)
+}
+
+// setupTestEnvWithMaxConns builds an isolated Postgres env. maxConns<=0 keeps pgx defaults.
+// RF-001 uses a tight pool (e.g. 4) to prove concurrent Submit cannot deadlock after the fix.
+func setupTestEnvWithMaxConns(t *testing.T, maxConns int32) *testEnv {
+	t.Helper()
 	adminURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	if adminURL == "" {
 		if os.Getenv("REQUIRE_TEST_DATABASE") == "1" || strings.EqualFold(strings.TrimSpace(os.Getenv("CI")), "true") {
@@ -70,7 +77,18 @@ func setupTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("isolated postgres unavailable: %v", err)
 	}
 	t.Logf("isolated database=%s", dbName)
-	pool, err := pgxpool.New(ctx, testURL)
+	poolCfg, err := pgxpool.ParseConfig(testURL)
+	if err != nil {
+		dropDB(context.Background())
+		t.Fatalf("parse test database url: %v", err)
+	}
+	if maxConns > 0 {
+		poolCfg.MaxConns = maxConns
+		if poolCfg.MinConns > maxConns {
+			poolCfg.MinConns = maxConns
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		dropDB(context.Background())
 		t.Fatalf("connect test database: %v", err)
