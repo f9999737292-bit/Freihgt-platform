@@ -13,6 +13,7 @@ import (
 
 	"github.com/freight-platform/document-service/internal/domain"
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/writegrant"
 )
 
 type DocumentRepository struct {
@@ -72,6 +73,9 @@ func (r *DocumentRepository) ShipmentExists(ctx context.Context, shipmentID, ten
 }
 
 func (r *DocumentRepository) CreateDocument(ctx context.Context, in domain.CreateDocumentInput) (*domain.Document, *domain.DocumentVersion, error) {
+	if writegrant.Present(ctx) {
+		return r.createDocumentWithGrant(ctx, in)
+	}
 	var doc *domain.Document
 	var version *domain.DocumentVersion
 	err := measureDB("document_repository", "create_document", func() error {
@@ -318,6 +322,9 @@ func (r *DocumentRepository) CreateVersion(ctx context.Context, documentID uuid.
 }
 
 func (r *DocumentRepository) AddFile(ctx context.Context, documentID uuid.UUID, in domain.CreateDocumentFileInput) (*domain.DocumentFile, error) {
+	if writegrant.Present(ctx) {
+		return r.addFileWithGrant(ctx, documentID, in)
+	}
 	var result *domain.DocumentFile
 	err := measureDB("document_repository", "add_document_file", func() error {
 		const query = `
@@ -350,6 +357,9 @@ func (r *DocumentRepository) AddFile(ctx context.Context, documentID uuid.UUID, 
 }
 
 func (r *DocumentRepository) UpdateDocumentStatus(ctx context.Context, id, tenantID uuid.UUID, status string, expectedVersion int) (*domain.Document, error) {
+	if writegrant.Present(ctx) {
+		return r.updateStatusWithGrant(ctx, id, tenantID, status, expectedVersion)
+	}
 	operation := documentStatusOperation(status)
 	var result *domain.Document
 	err := measureDB("document_repository", operation, func() error {

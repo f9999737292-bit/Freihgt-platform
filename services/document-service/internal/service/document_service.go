@@ -7,7 +7,9 @@ import (
 
 	"github.com/freight-platform/document-service/internal/domain"
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/platform/storage"
 	"github.com/freight-platform/document-service/internal/repository"
+	"github.com/freight-platform/shared-go/writeauthority"
 )
 
 type DocumentStore interface {
@@ -26,13 +28,25 @@ type DocumentStore interface {
 
 type DocumentService struct {
 	documents DocumentStore
+	objects   storage.ObjectStore
 }
 
 func NewDocumentService(documents DocumentStore) *DocumentService {
 	return &DocumentService{documents: documents}
 }
 
+// UseObjectStore supplies the byte source for document.file.upload.
+// A grant for that operation is refused when the store is absent.
+func (s *DocumentService) UseObjectStore(objects storage.ObjectStore) {
+	if s != nil {
+		s.objects = objects
+	}
+}
+
 func (s *DocumentService) Create(ctx context.Context, in domain.CreateDocumentInput) (*domain.Document, error) {
+	if err := guardDocumentCreate(ctx, in); err != nil {
+		return nil, err
+	}
 	in.LegalLanguage = domain.NormalizeLegalLanguage(in.LegalLanguage)
 	if err := domain.ValidateCreateDocumentInput(in); err != nil {
 		return nil, err
@@ -114,6 +128,12 @@ func (s *DocumentService) AddFile(ctx context.Context, id uuid.UUID, in domain.C
 	if err != nil {
 		return nil, err
 	}
+	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentFileUpload, id, in.TenantID, doc.OwnerCompanyID); err != nil {
+		return nil, err
+	}
+	if err := verifyStoredObject(ctx, s.objects, in.ObjectKey, in.ChecksumSHA256, in.FileSizeBytes); err != nil {
+		return nil, err
+	}
 	if domain.IsSignedEvidenceClass(doc.DocumentStatus) {
 		return nil, apperrors.Conflict("signed document file attachment is immutable", map[string]any{"document_status": doc.DocumentStatus})
 	}
@@ -137,6 +157,9 @@ func (s *DocumentService) ReadyForSigning(ctx context.Context, id uuid.UUID, in 
 
 	doc, err := s.documents.GetByIDAndTenant(ctx, id, in.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentReadyForSigning, id, in.TenantID, doc.OwnerCompanyID); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateReadyForSigningStatus(doc.DocumentStatus); err != nil {
@@ -164,6 +187,9 @@ func (s *DocumentService) Cancel(ctx context.Context, id uuid.UUID, in domain.Ca
 	if err != nil {
 		return nil, err
 	}
+	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentCancel, id, in.TenantID, doc.OwnerCompanyID); err != nil {
+		return nil, err
+	}
 	if err := domain.ValidateCancelDocumentStatus(doc.DocumentStatus); err != nil {
 		return nil, err
 	}
@@ -180,6 +206,9 @@ func (s *DocumentService) Archive(ctx context.Context, id uuid.UUID, in domain.A
 
 	doc, err := s.documents.GetByIDAndTenant(ctx, id, in.TenantID)
 	if err != nil {
+		return nil, err
+	}
+	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentArchive, id, in.TenantID, doc.OwnerCompanyID); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateArchiveDocumentStatus(doc.DocumentStatus); err != nil {

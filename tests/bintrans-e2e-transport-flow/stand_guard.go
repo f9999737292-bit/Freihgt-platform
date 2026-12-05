@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const standSchemaVersion = 105
+const standSchemaVersion = 107
 
 type standSchemaState struct {
 	Version             int
