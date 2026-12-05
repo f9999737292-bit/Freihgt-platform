@@ -16,6 +16,7 @@ import (
 	"github.com/freight-platform/shipment-service/internal/outbox"
 	"github.com/freight-platform/shipment-service/internal/platform/database"
 	"github.com/freight-platform/shipment-service/internal/platform/logger"
+	"github.com/freight-platform/shipment-service/internal/podauthority"
 	"github.com/freight-platform/shipment-service/internal/push"
 	"github.com/freight-platform/shipment-service/internal/repository"
 	"github.com/freight-platform/shipment-service/internal/service"
@@ -110,14 +111,26 @@ func main() {
 	if relationshipToken == "" || relationshipToken == cfg.InternalServiceToken {
 		relationshipToken = ""
 	}
-	router := httpserver.WithShipmentRelationshipCreate(
-		httpserver.WithShipmentSourceAuthority(
-			httpserver.NewRouter(log, db.Pool, shipmentSvc, orderExecutionSvc, statusHistorySvc, statusSummarySvc, driverSvc, vehicleSvc, driverOpsSvc, driverTaskSvc, driverStopSvc, evidenceSvc, cfg.InternalServiceToken, executionRepo, cfg.AnalyticsSourceCallerToken),
-			cfg.CompanyRelationshipRevalidationToken,
-			service.NewShipmentSourceAuthority(sourceRepo),
+	podIssuer, err := podauthority.NewIssuerFromPEM(cfg.WriteAuthoritySigningKID, cfg.WriteAuthoritySigningKeyPEM)
+	if err != nil {
+		log.Error("pod authority signing key is invalid")
+		os.Exit(1)
+	}
+	if podIssuer == nil {
+		log.Info("pod authority issuer disabled; proof reads stay fail-closed for grant mint")
+	}
+	router := httpserver.WithPODAuthority(
+		httpserver.WithShipmentRelationshipCreate(
+			httpserver.WithShipmentSourceAuthority(
+				httpserver.NewRouter(log, db.Pool, shipmentSvc, orderExecutionSvc, statusHistorySvc, statusSummarySvc, driverSvc, vehicleSvc, driverOpsSvc, driverTaskSvc, driverStopSvc, evidenceSvc, cfg.InternalServiceToken, executionRepo, cfg.AnalyticsSourceCallerToken),
+				cfg.CompanyRelationshipRevalidationToken,
+				service.NewShipmentSourceAuthority(sourceRepo),
+			),
+			cfg.JWTSecret,
+			service.NewRelationshipCreateInitiator(sourceRepo, service.NewCompanyRelationshipCreateClient(cfg.CompanyRelationshipBaseURL, relationshipToken, nil)),
 		),
-		cfg.JWTSecret,
-		service.NewRelationshipCreateInitiator(sourceRepo, service.NewCompanyRelationshipCreateClient(cfg.CompanyRelationshipBaseURL, relationshipToken, nil)),
+		cfg.InternalServiceToken,
+		podauthority.NewService(podauthority.NewPostgresStore(db.Pool), podIssuer),
 	)
 
 	listenAddr, err := config.HTTPListenAddr(cfg.HTTPListenHost, cfg.HTTPPort)
