@@ -12,6 +12,8 @@ import (
 
 	"github.com/freight-platform/document-service/internal/domain"
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/writegrant"
+	"github.com/freight-platform/shared-go/writeauthority"
 )
 
 type AttachmentRepository struct {
@@ -36,6 +38,9 @@ func (r *AttachmentRepository) FindByIdempotency(ctx context.Context, tenantID u
 }
 
 func (r *AttachmentRepository) Insert(ctx context.Context, item domain.Attachment) error {
+	if writegrant.Present(ctx) {
+		return r.insertWithGrant(ctx, item)
+	}
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO documents.document_attachments (
 			id, document_id, tenant_id, document_version_id, file_name, media_type,
@@ -60,6 +65,9 @@ func (r *AttachmentRepository) Get(ctx context.Context, tenantID, documentID, at
 }
 
 func (r *AttachmentRepository) Finalize(ctx context.Context, tenantID, documentID, attachmentID uuid.UUID, at time.Time) (*domain.Attachment, error) {
+	if writegrant.Present(ctx) {
+		return r.finalizeWithGrant(ctx, tenantID, documentID, attachmentID, at)
+	}
 	row := r.pool.QueryRow(ctx, `
 		UPDATE documents.document_attachments
 		SET status = 'FINALIZED', finalized_at = $4
@@ -277,6 +285,81 @@ func scanAttachmentSignature(row pgx.Row) (*domain.AttachmentSignature, error) {
 		return nil, err
 	}
 	return &item, nil
+}
+
+func (r *AttachmentRepository) insertWithGrant(ctx context.Context, item domain.Attachment) error {
+	verified, ok := writegrant.From(ctx)
+	if !ok || verified.Claims.Operation != writeauthority.OpDocumentAttachmentCreate {
+		return apperrors.Forbidden("document write operation is not authorized")
+	}
+	if verified.Claims.ResourceID == nil || *verified.Claims.ResourceID != item.DocumentID.String() || verified.Claims.TenantID != item.TenantID.String() {
+		return apperrors.Forbidden("document write resource is not authorized")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return mapDBError(err)
+	}
+	defer tx.Rollback(ctx)
+	replay, err := writegrant.Spend(ctx, tx)
+	if err != nil {
+		return mapGrantErr(err)
+	}
+	if replay {
+		return apperrors.Conflict("write grant already spent", nil)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO documents.document_attachments (
+			id, document_id, tenant_id, document_version_id, file_name, media_type,
+			size_bytes, sha256, storage_key, status, idempotency_key
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'DRAFT',$10)`,
+		item.ID, item.DocumentID, item.TenantID, item.DocumentVersionID, item.FileName, item.MediaType,
+		item.SizeBytes, item.SHA256, item.StorageKey, item.IdempotencyKey); err != nil {
+		return mapUnique(err)
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *AttachmentRepository) finalizeWithGrant(ctx context.Context, tenantID, documentID, attachmentID uuid.UUID, at time.Time) (*domain.Attachment, error) {
+	verified, ok := writegrant.From(ctx)
+	if !ok || verified.Claims.Operation != writeauthority.OpDocumentAttachmentFinalize {
+		return nil, apperrors.Forbidden("document write operation is not authorized")
+	}
+	if verified.Claims.ResourceID == nil || *verified.Claims.ResourceID != documentID.String() {
+		return nil, apperrors.Forbidden("document write resource is not authorized")
+	}
+	if writegrant.Pin(verified.Claims, writeauthority.PinAttachmentID) != attachmentID.String() || writegrant.Pin(verified.Claims, writeauthority.PinDocumentID) != documentID.String() {
+		return nil, apperrors.Forbidden("document write resource is not authorized")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, mapDBError(err)
+	}
+	defer tx.Rollback(ctx)
+	replay, err := writegrant.Spend(ctx, tx)
+	if err != nil {
+		return nil, mapGrantErr(err)
+	}
+	if replay {
+		return r.Get(ctx, tenantID, documentID, attachmentID)
+	}
+	row := tx.QueryRow(ctx, `
+		UPDATE documents.document_attachments
+		SET status = 'FINALIZED', finalized_at = $4
+		WHERE id = $1 AND document_id = $2 AND tenant_id = $3 AND status = 'DRAFT'
+		RETURNING id, document_id, tenant_id, document_version_id, file_name, media_type,
+			size_bytes, sha256, storage_key, status, idempotency_key, created_at, finalized_at`,
+		attachmentID, documentID, tenantID, at)
+	item, err := scanDocumentAttachment(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r.Get(ctx, tenantID, documentID, attachmentID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, mapDBError(err)
+	}
+	return item, nil
 }
 
 func mapUnique(err error) error {

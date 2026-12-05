@@ -141,12 +141,13 @@ func TestStandDatabaseHostAllowlist(t *testing.T) {
 }
 
 func TestStandSchemaGate(t *testing.T) {
-	clean := standSchemaState{Version: 105, RuntimeRolesNoLogin: true}
+	clean := standSchemaState{Version: 107, RuntimeRolesNoLogin: true}
 	if err := evaluateStandSchema(clean); err != nil {
 		t.Fatal(err)
 	}
 	cases := []standSchemaState{
 		{Version: 104, RuntimeRolesNoLogin: true},
+		{Version: 107, Dirty: true, RuntimeRolesNoLogin: true},
 		{Version: 105, Dirty: true, RuntimeRolesNoLogin: true},
 		{Version: 105, TriggerCount: 1, RuntimeRolesNoLogin: true},
 		{Version: 105, ExtraLoginRoles: 1, RuntimeRolesNoLogin: true},
