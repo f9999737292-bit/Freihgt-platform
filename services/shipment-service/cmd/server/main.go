@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/freight-platform/shared-go/metrics"
+	"github.com/freight-platform/shared-go/writeauthority"
 	"github.com/freight-platform/shipment-service/internal/config"
 	httpserver "github.com/freight-platform/shipment-service/internal/http"
 	"github.com/freight-platform/shipment-service/internal/notification"
@@ -111,13 +112,19 @@ func main() {
 	if relationshipToken == "" || relationshipToken == cfg.InternalServiceToken {
 		relationshipToken = ""
 	}
-	podIssuer, err := podauthority.NewIssuerFromPEM(cfg.WriteAuthoritySigningKID, cfg.WriteAuthoritySigningKeyPEM)
-	if err != nil {
-		log.Error("pod authority signing key is invalid")
-		os.Exit(1)
-	}
-	if podIssuer == nil {
-		log.Info("pod authority issuer disabled; proof reads stay fail-closed for grant mint")
+	var podIssuer *writeauthority.Issuer
+	if cfg.PODProtectedFlowEnabled {
+		podIssuer, err = podauthority.NewIssuerFromPEM(cfg.WriteAuthoritySigningKID, cfg.WriteAuthoritySigningKeyPEM)
+		if err != nil {
+			log.Error("pod authority signing key is invalid")
+			os.Exit(1)
+		}
+		executionCommands.EnablePODProtectedFlow(podauthority.UnavailableEvidenceAuthority{})
+		if podIssuer == nil {
+			log.Info("pod protected flow is on without a signing key; grant mint stays fail-closed")
+		}
+	} else {
+		log.Info("pod protected flow is off; delivery confirm keeps the legacy sequence and grant mint stays disabled")
 	}
 	router := httpserver.WithPODAuthority(
 		httpserver.WithShipmentRelationshipCreate(

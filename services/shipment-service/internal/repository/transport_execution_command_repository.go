@@ -13,6 +13,7 @@ import (
 
 	"github.com/freight-platform/shipment-service/internal/domain"
 	apperrors "github.com/freight-platform/shipment-service/internal/platform/errors"
+	"github.com/freight-platform/shipment-service/internal/podauthority"
 )
 
 // executionOutboxInsert writes one outbox row inside the caller transaction.
@@ -30,7 +31,9 @@ func SetExecutionOutboxInsertForTest(fn func(context.Context, pgx.Tx, domain.Shi
 }
 
 type TransportExecutionCommandRepository struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	podFlow  bool
+	evidence podauthority.EvidenceAuthority
 }
 
 func NewTransportExecutionCommandRepository(pool *pgxpool.Pool) *TransportExecutionCommandRepository {
@@ -45,6 +48,8 @@ type commandScope struct {
 	revisionID      uuid.UUID
 	revisionVersion int
 	skipped         []int
+	podFlow         bool
+	evidence        podauthority.EvidenceAuthority
 }
 
 func (r *TransportExecutionCommandRepository) Execute(ctx context.Context, cmd domain.ExecutionCommand) (domain.ExecutionCommandResult, error) {
@@ -116,6 +121,8 @@ func (r *TransportExecutionCommandRepository) Execute(ctx context.Context, cmd d
 		driverID:        driverID,
 		revisionID:      cmd.RevisionID,
 		revisionVersion: revisionVersion,
+		podFlow:         r.podFlow,
+		evidence:        r.evidence,
 	}
 	before, err := currentStopID(ctx, tx, scope.revisionID, cmd.ExecutionID)
 	if err != nil {
@@ -529,6 +536,11 @@ func confirmAction(ctx context.Context, tx pgx.Tx, scope *commandScope, actionTy
 		return domain.ExecutionCommandResult{}, err
 	}
 	shipment.CargoID = &action.CargoID
+	if actionType == domain.ActionTypeDelivery && scope.podFlow {
+		if err := rejectDeliveryWithoutPOD(ctx, tx, scope, action, shipment); err != nil {
+			return domain.ExecutionCommandResult{}, err
+		}
+	}
 	if actionType == domain.ActionTypePickup && shipment.Status == domain.ShipmentStatusInPickup {
 		shipment, err = transitionShipment(ctx, tx, shipment, domain.ShipmentStatusLoaded, scope.cmd.OccurredAt, scope.cmd)
 		if err != nil {

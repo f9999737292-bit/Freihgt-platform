@@ -41,4 +41,29 @@ func TestLoadAcceptsDedicatedShipmentKey(t *testing.T) {
 	if cfg.WriteAuthoritySigningKID != "shipment-pod-v1" || !strings.Contains(cfg.WriteAuthoritySigningKeyPEM, "PRIVATE KEY") {
 		t.Fatal("dedicated shipment signing key was not loaded")
 	}
+	if cfg.PODProtectedFlowEnabled {
+		t.Fatal("protected flow must stay disabled unless SHIPMENT_POD_PROTECTED_FLOW_ENABLED is set")
+	}
+}
+
+func TestC1R1ProtectedFlowDefaultsOff(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "test")
+	t.Setenv("INTERNAL_SERVICE_TOKEN", "shared-platform-secret")
+	t.Setenv("ANALYTICS_SOURCE_CALLER_TOKEN", "analytics-source-secret")
+	t.Setenv("SHIPMENT_POD_PROTECTED_FLOW_ENABLED", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PODProtectedFlowEnabled {
+		t.Fatal("empty flag enabled the protected flow")
+	}
+	t.Setenv("SHIPMENT_POD_PROTECTED_FLOW_ENABLED", "true")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PODProtectedFlowEnabled {
+		t.Fatal("true did not enable the protected flow")
+	}
 }

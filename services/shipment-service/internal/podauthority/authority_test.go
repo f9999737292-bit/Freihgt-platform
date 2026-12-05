@@ -214,6 +214,36 @@ func TestC1UnavailableFailClosed(t *testing.T) {
 	}
 }
 
+func TestC1R1IntentBeforeDeliveryConfirm(t *testing.T) {
+	facts := eligibleFacts()
+	if facts.ActionStatus != "PENDING" {
+		t.Fatal("C1R1-017 fixture action must stay PENDING")
+	}
+	svc := NewService(&memStore{action: facts}, testIssuer(t))
+	issued, err := svc.IssuePOD(context.Background(), MintRequest{
+		Operation:         writeauthority.OpPODActionIntent,
+		OperatingTenantID: facts.OperatingTenantID,
+		ExecutionID:       facts.ExecutionID,
+		ExecutionActionID: facts.ActionID,
+		Binding:           intentBinding(),
+	})
+	if err != nil || issued.Token == "" || issued.Claims.Operation != writeauthority.OpPODActionIntent {
+		t.Fatalf("C1R1-017 token=%q err=%v", issued.Token, err)
+	}
+	completed := facts
+	completed.ActionStatus = "COMPLETED"
+	_, err = NewService(&memStore{action: completed}, testIssuer(t)).IssuePOD(context.Background(), MintRequest{
+		Operation:         writeauthority.OpPODActionIntent,
+		OperatingTenantID: completed.OperatingTenantID,
+		ExecutionID:       completed.ExecutionID,
+		ExecutionActionID: completed.ActionID,
+		Binding:           intentBinding(),
+	})
+	if Reason(err) != ReasonActionIneligible {
+		t.Fatalf("completed action grant reason = %s", Reason(err))
+	}
+}
+
 func TestC1GrantAndKeyNotExposed(t *testing.T) {
 	secret := "SUPER-SECRET-KEY-MATERIAL"
 	_, err := NewIssuerFromPEM("", secret)

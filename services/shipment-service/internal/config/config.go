@@ -28,6 +28,7 @@ type Config struct {
 	RelationshipActivationEnabled        bool
 	WriteAuthoritySigningKID             string
 	WriteAuthoritySigningKeyPEM          string
+	PODProtectedFlowEnabled              bool
 	Notification                         NotificationConfig
 	FCM                                  FCMConfig
 }
@@ -104,6 +105,7 @@ func Load() (Config, error) {
 		RelationshipActivationEnabled:        parseBool(getEnv("TMS_RELATIONSHIP_ACTIVATION_ENABLED", "false")),
 		WriteAuthoritySigningKID:             strings.TrimSpace(os.Getenv("SHIPMENT_WRITE_AUTHORITY_SIGNING_KID")),
 		WriteAuthoritySigningKeyPEM:          os.Getenv("SHIPMENT_WRITE_AUTHORITY_SIGNING_KEY_PEM"),
+		PODProtectedFlowEnabled:              parseBool(os.Getenv("SHIPMENT_POD_PROTECTED_FLOW_ENABLED")),
 		Notification:                         notification,
 		FCM: FCMConfig{
 			ProjectID:   strings.TrimSpace(os.Getenv("FCM_PROJECT_ID")),

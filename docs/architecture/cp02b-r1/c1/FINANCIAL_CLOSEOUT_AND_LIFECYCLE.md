@@ -4,17 +4,17 @@
 
 Mandatory POD closeout is allowed only when `documents.pod_delivery_action_evidence` has a row for the operating tenant, execution, and delivery action.
 
-`podauthority.FinancialCloseoutAllowed(podRequired, evidencePresent)` encodes that predicate. `podauthority.Service.EvidencePresent` reads only that table. A legacy upload intent is not accepted.
+`podauthority.FinancialCloseoutAllowed(podRequired, evidencePresent)` encodes that predicate. It is not called from the shipment status machine and it is not runtime enforcement of `FINANCIALLY_CLOSED`.
 
-C1 does not call this predicate from the shipment status machine.
+`podauthority.Service.EvidencePresent` is a helper left from C1. The command guard does not call it. `shipment_runtime` has no `SELECT` on `documents.pod_delivery_action_evidence` (`000105` grants `documents.documents` and `transport.transport_execution_pod_requirement_decisions` only). Do not add that grant here.
 
 ## Handoff, outside this change
 
 | File | Owner | Required change |
 | --- | --- | --- |
 | `services/shipment-service/internal/domain/shipment.go` | Controller / later shipment change | `DOCUMENTS_COMPLETED` through `FINANCIALLY_CLOSED` still do not read POD evidence |
-| `services/shipment-service/internal/repository/transport_execution_command_repository.go` | Controller | delivery confirm sets the action `COMPLETED` and can move the shipment to `DELIVERED` without evidence |
-| `services/document-service` evidence writer | Agent B | persist `pod_delivery_action_evidence` only after a verified `pod.action.complete` grant |
+| `services/shipment-service/internal/repository/transport_execution_command_repository.go` | C1 protected flow | when `SHIPMENT_POD_PROTECTED_FLOW_ENABLED` is true, a mandatory DELIVERY confirm returns before mutation until matching evidence is reported; the legacy path is unchanged while the flag is false |
+| `services/document-service` evidence writer and reader | Agent B | persist `pod_delivery_action_evidence` only after a verified `pod.action.complete` grant, and expose a read that matches the pins below |
 | `tests/bintrans-e2e-transport-flow/transport_flow_test.go` | Agent A | remove the SQL POD fixture and close financially from the evidence row |
 
 No finance-service runtime file is changed in C1.
@@ -23,14 +23,35 @@ No finance-service runtime file is changed in C1.
 
 R1 allows `pod.action.intent` and `pod.action.complete` only while `transport.transport_execution_actions.status` is `PENDING`.
 
-The current delivery confirm updates that row from `PENDING` to `COMPLETED` in `fail`/`confirm` handling:
-
-`services/shipment-service/internal/repository/transport_execution_command_repository.go` sets `status = 'COMPLETED'` where `status = 'PENDING'`, and when the shipment is `UNLOADING` it may transition the shipment to `DELIVERED` in the same transaction.
+The legacy delivery confirm updates that row from `PENDING` to `COMPLETED`, and when the shipment is `UNLOADING` it may transition the shipment to `DELIVERED` in the same transaction, before any POD evidence exists.
 
 If that confirm runs before POD intent and complete, a later grant is denied and a mandatory financial closeout that waits for evidence stays blocked.
 
-The shipment status graph itself does not require a POD row before `UNLOADING → DELIVERED`. C1 proof does not require the shipment to be `DELIVERED` before a `PENDING` delivery action can be authorized. That avoids the opposite cycle.
+The shipment status graph itself does not require a POD row before `UNLOADING → DELIVERED`. C1 proof does not require the shipment to be `DELIVERED` before a `PENDING` delivery action can be authorized.
 
-## Minimal controller solution, not applied
+## Protected-flow guard
 
-When `pod_required` is true, do not mark the DELIVERY action `COMPLETED` until `documents.pod_delivery_action_evidence` exists. Keep the action `PENDING` so intent, content, and a fresh complete grant can be minted first. Do not require a completed delivery before the intent exists. C1 does not rewrite that transition.
+`SHIPMENT_POD_PROTECTED_FLOW_ENABLED` defaults false. While it is false, confirm keeps the legacy sequence and a configured PEM does not mint grants. The flag is not set true in compose, staging, or production.
+
+When the flag is true, `confirmAction` calls the guard only for `DELIVERY`, after the shipment row is loaded and before cargo evidence, action completion, status history, or the `DELIVERED` transition. The guard reads the latest `transport.transport_execution_pod_requirement_decisions` row for that operating tenant and action (`ORDER BY decision_version DESC`). A missing row is not `pod_required=false`. `UNKNOWN`, a pin mismatch, a non-POD document type, a cancelled shipment, and a decision revision that is not the active revision fail closed before any delivery write. `KNOWN` and `pod_required=false` continues through the existing state machine. `KNOWN`, `pod_required=true`, and document type `POD` asks the injected `EvidenceAuthority` on the open command transaction.
+
+The production wiring injects `UnavailableEvidenceAuthority`. It performs no SQL and no HTTP call. Mandatory confirm then returns `POD_EVIDENCE_UNAVAILABLE` and the transaction rolls back, including the command idempotency row. Pickup confirm is not guarded. Historical shipments with no decision stay on the legacy path because the flag stays off.
+
+Denial is inside the command transaction that already holds `transport.transport_executions` `FOR UPDATE`. The evidence reader must use that transaction. It must not acquire another pool connection and it must not call HTTP while the transaction is open.
+
+## B1 evidence read
+
+Agent B owns the live read of `documents.pod_delivery_action_evidence`. A completed row matches only when all of these pins match the server-owned action:
+
+- `operating_tenant_id` equals `document_tenant_id` and the operating tenant
+- `execution_id`
+- `execution_action_id`
+- `shipment_id`
+- `shipment_tenant_id`
+- `cargo_id`
+
+An upload intent, a file without that row, or a row for another tenant, execution, action, shipment, or cargo is not evidence. Until that reader is injected, the protected flow stays fail-closed. Tests use a contract fixture table and the same transaction; that fixture is not a production `documents` query.
+
+## Financial closeout still outside this change
+
+`ValidateStatusTransition` still allows `DELIVERED → DELIVERY_CONFIRMED → DOCUMENTS_COMPLETED → READY_FOR_BILLING → INCLUDED_IN_BILLING_REGISTER → FINANCIALLY_CLOSED` with no evidence read. `confirmAction` can still move `UNLOADING → DELIVERED` when the protected flag is off, or when the flag is on and the decision is optional or matching evidence is present. Finance-service and the Agent A SQL POD fixture are unchanged.
