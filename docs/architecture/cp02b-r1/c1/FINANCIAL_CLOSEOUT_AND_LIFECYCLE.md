@@ -35,13 +35,23 @@ The shipment status graph itself does not require a POD row before `UNLOADING â†
 
 When the flag is true, `confirmAction` calls the guard only for `DELIVERY`, after the shipment row is loaded and before cargo evidence, action completion, status history, or the `DELIVERED` transition. The guard reads the latest `transport.transport_execution_pod_requirement_decisions` row for that operating tenant and action (`ORDER BY decision_version DESC`). A missing row is not `pod_required=false`. `UNKNOWN`, a pin mismatch, a non-POD document type, a cancelled shipment, and a decision revision that is not the active revision fail closed before any delivery write. `KNOWN` and `pod_required=false` continues through the existing state machine. `KNOWN`, `pod_required=true`, and document type `POD` asks the injected `EvidenceAuthority` on the open command transaction.
 
-The production wiring injects `UnavailableEvidenceAuthority`. It performs no SQL and no HTTP call. Mandatory confirm then returns `POD_EVIDENCE_UNAVAILABLE` and the transaction rolls back, including the command idempotency row. Pickup confirm is not guarded. Historical shipments with no decision stay on the legacy path because the flag stays off.
+The production wiring injects `CommandEvidenceAuthority`. Its only statement is `SELECT transport.pod_completed_delivery_evidence_exists(...)` on the open command transaction. A missing function, a missing `EXECUTE` privilege, or any read error returns `POD_EVIDENCE_UNAVAILABLE` and the transaction rolls back, including the command idempotency row. `UnavailableEvidenceAuthority` remains the nil-authority fallback and is not the protected-flow reader. Pickup confirm is not guarded. Historical shipments with no decision stay on the legacy path because the flag stays off. The function itself is a Controller migration design and is not installed by this change.
 
 Denial is inside the command transaction that already holds `transport.transport_executions` `FOR UPDATE`. The evidence reader must use that transaction. It must not acquire another pool connection and it must not call HTTP while the transaction is open.
 
+## Evidence validity for Agent G
+
+Agent G owns finance runtime. This shipment-service change does not move `DELIVERED` through `FINANCIALLY_CLOSED` and does not edit finance-service. A later financial closeout change in shipment-service needs G's handoff and a separate Controller scope. Do not edit shipment-service from both agents at once.
+
+Evidence is valid for a mandatory delivery confirm only when `transport.pod_completed_delivery_evidence_exists` returns true. That is stricter than the document-service GET, which filters by operating tenant, execution, and action. The function also requires `document_tenant_id = operating_tenant_id`, the shipment, shipment tenant, cargo, and stop of the live `DELIVERY` action, an upload intent with status `completed`, and `documents.documents.deleted_at IS NULL`. The action must sit on the execution's current `ACTIVE` revision and must not be `SUPERSEDED`. An upload intent, a file, or `document_upload_intent` without that completed row is not evidence. The evidence table has no revision or action-version column; revision applicability is the active revision check above, and action version remains a grant pin, not an evidence pin.
+
+The latest `transport.transport_execution_pod_requirement_decisions` row is the requirement. A missing row and `UNKNOWN` are not `pod_required=false`. `KNOWN` with `pod_required=false` confirms through the existing machine and does not need the function to return true. `KNOWN` with `pod_required=true` and document type `POD` confirms only when the function returns true.
+
+`confirmAction` moves `UNLOADING` to `DELIVERED` only when the protected flag is off, or when the flag is on and the decision is optional or the function returns true. `FinancialCloseoutAllowed` is still not runtime enforcement.
+
 ## B1 evidence read
 
-Agent B owns the live read of `documents.pod_delivery_action_evidence`. A completed row matches only when all of these pins match the server-owned action:
+Agent B owns the evidence writer and the out-of-band GET. The confirm transaction does not call that HTTP route. A completed row used by the function matches only when all of these pins match the server-owned action:
 
 - `operating_tenant_id` equals `document_tenant_id` and the operating tenant
 - `execution_id`
