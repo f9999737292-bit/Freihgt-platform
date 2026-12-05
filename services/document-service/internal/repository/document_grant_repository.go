@@ -21,6 +21,9 @@ func mapGrantErr(err error) error {
 	if errors.Is(err, writegrant.ErrConflict) {
 		return apperrors.Conflict("write grant request binding conflict", nil)
 	}
+	if errors.Is(err, writegrant.ErrMissingGrant) || errors.Is(err, writegrant.ErrUnsafeRole) || errors.Is(err, writegrant.ErrUnavailable) {
+		return apperrors.Forbidden("document write authority is unavailable")
+	}
 	return mapDBError(err)
 }
 

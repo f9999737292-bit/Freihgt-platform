@@ -45,10 +45,18 @@ func ActionObjectPlacementFromConfig(cfg storage.Config) ActionObjectPlacement {
 }
 
 type PODActionEvidenceService struct {
-	store     PODActionEvidenceStore
-	storage   storage.ObjectStore
-	maxBytes  int64
-	placement ActionObjectPlacement
+	store         PODActionEvidenceStore
+	storage       storage.ObjectStore
+	maxBytes      int64
+	placement     ActionObjectPlacement
+	enforceGrants bool
+}
+
+// RequireVerifiedWrites closes protected POD action writes that have no verified grant.
+func (s *PODActionEvidenceService) RequireVerifiedWrites() {
+	if s != nil {
+		s.enforceGrants = true
+	}
 }
 
 func NewPODActionEvidenceService(store PODActionEvidenceStore, objects storage.ObjectStore, maxBytes int64, placement ActionObjectPlacement) *PODActionEvidenceService {
@@ -99,6 +107,12 @@ type CompleteActionPODResult struct {
 }
 
 func (s *PODActionEvidenceService) CreateUploadIntent(ctx context.Context, in CreateActionPODIntentInput) (*ActionPODIntentResult, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpPODActionIntent); err != nil {
+		return nil, err
+	}
 	in.ActionType = strings.TrimSpace(in.ActionType)
 	in.MimeType = strings.TrimSpace(in.MimeType)
 	in.IdempotencyKey = strings.TrimSpace(in.IdempotencyKey)
@@ -162,6 +176,12 @@ func (s *PODActionEvidenceService) CreateUploadIntent(ctx context.Context, in Cr
 }
 
 func (s *PODActionEvidenceService) UploadContent(ctx context.Context, uploadID uuid.UUID, token string, body io.Reader, confirm domain.SubjectConfirmation) error {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpPODActionContent); err != nil {
+		return err
+	}
 	intent, err := s.store.LoadIntent(ctx, uploadID)
 	if err != nil {
 		return err
@@ -225,6 +245,12 @@ func (s *PODActionEvidenceService) recoverUploadedObject(ctx context.Context, up
 }
 
 func (s *PODActionEvidenceService) CompleteUpload(ctx context.Context, uploadID uuid.UUID, checksum string, confirm domain.SubjectConfirmation) (*CompleteActionPODResult, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpPODActionComplete); err != nil {
+		return nil, err
+	}
 	intent, err := s.store.LoadIntent(ctx, uploadID)
 	if err != nil {
 		return nil, err

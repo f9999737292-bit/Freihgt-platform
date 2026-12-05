@@ -29,6 +29,9 @@ type podPinSet struct {
 func matchPODGrant(ctx context.Context, op writeauthority.Operation, pins podPinSet) error {
 	verified, ok := writegrant.From(ctx)
 	if !ok {
+		if writegrant.Protected(ctx) {
+			return apperrors.Forbidden("document write authority is unavailable")
+		}
 		return nil
 	}
 	if verified.Claims.Operation != op {

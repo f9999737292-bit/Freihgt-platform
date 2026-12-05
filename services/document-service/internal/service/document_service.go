@@ -9,6 +9,7 @@ import (
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
 	"github.com/freight-platform/document-service/internal/platform/storage"
 	"github.com/freight-platform/document-service/internal/repository"
+	"github.com/freight-platform/document-service/internal/writegrant"
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
@@ -27,8 +28,17 @@ type DocumentStore interface {
 }
 
 type DocumentService struct {
-	documents DocumentStore
-	objects   storage.ObjectStore
+	documents     DocumentStore
+	objects       storage.ObjectStore
+	enforceGrants bool
+}
+
+// RequireVerifiedWrites closes protected document writes that have no verified grant.
+// Legacy callers stay open until the process loads write-authority keys.
+func (s *DocumentService) RequireVerifiedWrites() {
+	if s != nil {
+		s.enforceGrants = true
+	}
 }
 
 func NewDocumentService(documents DocumentStore) *DocumentService {
@@ -44,6 +54,12 @@ func (s *DocumentService) UseObjectStore(objects storage.ObjectStore) {
 }
 
 func (s *DocumentService) Create(ctx context.Context, in domain.CreateDocumentInput) (*domain.Document, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentCreate); err != nil {
+		return nil, err
+	}
 	if err := guardDocumentCreate(ctx, in); err != nil {
 		return nil, err
 	}
@@ -116,6 +132,12 @@ func (s *DocumentService) CreateVersion(ctx context.Context, id uuid.UUID, in do
 }
 
 func (s *DocumentService) AddFile(ctx context.Context, id uuid.UUID, in domain.CreateDocumentFileInput) (*domain.DocumentFile, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentFileUpload); err != nil {
+		return nil, err
+	}
 	if id == uuid.Nil {
 		return nil, apperrors.Validation("id is required", map[string]any{"field": "id"})
 	}
@@ -148,6 +170,12 @@ func (s *DocumentService) AddFile(ctx context.Context, id uuid.UUID, in domain.C
 }
 
 func (s *DocumentService) ReadyForSigning(ctx context.Context, id uuid.UUID, in domain.ReadyForSigningInput) (*domain.Document, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentReadyForSigning); err != nil {
+		return nil, err
+	}
 	if id == uuid.Nil {
 		return nil, apperrors.Validation("id is required", map[string]any{"field": "id"})
 	}
@@ -176,6 +204,12 @@ func (s *DocumentService) ReadyForSigning(ctx context.Context, id uuid.UUID, in 
 }
 
 func (s *DocumentService) Cancel(ctx context.Context, id uuid.UUID, in domain.CancelDocumentInput) (*domain.Document, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentCancel); err != nil {
+		return nil, err
+	}
 	if id == uuid.Nil {
 		return nil, apperrors.Validation("id is required", map[string]any{"field": "id"})
 	}
@@ -197,6 +231,12 @@ func (s *DocumentService) Cancel(ctx context.Context, id uuid.UUID, in domain.Ca
 }
 
 func (s *DocumentService) Archive(ctx context.Context, id uuid.UUID, in domain.ArchiveDocumentInput) (*domain.Document, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentArchive); err != nil {
+		return nil, err
+	}
 	if id == uuid.Nil {
 		return nil, apperrors.Validation("id is required", map[string]any{"field": "id"})
 	}

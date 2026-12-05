@@ -73,6 +73,9 @@ func (r *DocumentRepository) ShipmentExists(ctx context.Context, shipmentID, ten
 }
 
 func (r *DocumentRepository) CreateDocument(ctx context.Context, in domain.CreateDocumentInput) (*domain.Document, *domain.DocumentVersion, error) {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return nil, nil, apperrors.Forbidden("document write authority is unavailable")
+	}
 	if writegrant.Present(ctx) {
 		return r.createDocumentWithGrant(ctx, in)
 	}
@@ -322,6 +325,9 @@ func (r *DocumentRepository) CreateVersion(ctx context.Context, documentID uuid.
 }
 
 func (r *DocumentRepository) AddFile(ctx context.Context, documentID uuid.UUID, in domain.CreateDocumentFileInput) (*domain.DocumentFile, error) {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return nil, apperrors.Forbidden("document write authority is unavailable")
+	}
 	if writegrant.Present(ctx) {
 		return r.addFileWithGrant(ctx, documentID, in)
 	}
@@ -357,6 +363,9 @@ func (r *DocumentRepository) AddFile(ctx context.Context, documentID uuid.UUID, 
 }
 
 func (r *DocumentRepository) UpdateDocumentStatus(ctx context.Context, id, tenantID uuid.UUID, status string, expectedVersion int) (*domain.Document, error) {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return nil, apperrors.Forbidden("document write authority is unavailable")
+	}
 	if writegrant.Present(ctx) {
 		return r.updateStatusWithGrant(ctx, id, tenantID, status, expectedVersion)
 	}

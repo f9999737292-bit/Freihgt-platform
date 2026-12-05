@@ -1,9 +1,12 @@
 -- CP-02B B1 replay ledger. jti is spent in the same transaction as the
 -- business mutation. Rows stay until expires_at plus 24 hours.
--- document_runtime is NOLOGIN and receives INSERT and SELECT only.
--- The shared application login remains the table owner until a later role
--- split, matching the platform role-foundation comment in 000103.
--- This migration does not grant that login a bypass of the new role.
+-- document_runtime is NOLOGIN, NOSUPERUSER, and NOBYPASSRLS.
+-- It receives INSERT and SELECT on this ledger only.
+-- It does not receive business-table DML. Protected statements switch
+-- with SET LOCAL ROLE inside the transaction, then RESET ROLE.
+-- A superuser or BYPASSRLS session is rejected by the service.
+-- This migration does not grant the role to PUBLIC and does not grant
+-- the shared login a bypass of row security.
 
 DO $roles$
 BEGIN
@@ -26,11 +29,13 @@ CREATE TABLE documents.write_grant_spent (
     company_id uuid NOT NULL,
     subject_id uuid NOT NULL,
     request_binding_hash char(64) NOT NULL,
+    resource_binding_hash char(64) NOT NULL,
     resource_type text NOT NULL,
     resource_id uuid NULL,
     spent_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
-    CONSTRAINT write_grant_spent_hash_hex CHECK (request_binding_hash ~ '^[0-9a-f]{64}$')
+    CONSTRAINT write_grant_spent_hash_hex CHECK (request_binding_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT write_grant_spent_binding_hex CHECK (resource_binding_hash ~ '^[0-9a-f]{64}$')
 );
 
 CREATE INDEX write_grant_spent_tenant_spent_at_idx

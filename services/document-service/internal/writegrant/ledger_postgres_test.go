@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/freight-platform/document-service/internal/platform/database"
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
@@ -27,8 +28,18 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 	if err := applyMigrationFiles(ctx, url, "*.up.sql"); err != nil {
 		t.Fatalf("105 to 107 up: %v", err)
 	}
+	if err := createDocumentApp(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	appURL := applicationURL(url)
 
-	pool, err := pgxpool.New(ctx, url)
+	admin, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+
+	pool, err := openObservedPool(ctx, appURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +57,7 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 	}
 
 	pool.Close()
-	restarted, err := pgxpool.New(ctx, url)
+	restarted, err := openObservedPool(ctx, appURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +72,7 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := restarted.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, claims.JWTID).Scan(&n); err != nil {
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, claims.JWTID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -91,7 +102,7 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := restarted.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, other.JWTID).Scan(&n); err != nil {
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, other.JWTID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -112,7 +123,7 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := restarted.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, rolled.JWTID).Scan(&n); err != nil {
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, rolled.JWTID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -135,25 +146,26 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 		t.Fatalf("fingerprint conflict err=%v", err)
 	}
 	var storedDoc string
-	if err := restarted.QueryRow(ctx, `SELECT document_id::text FROM documents.document_create_idempotency WHERE idempotency_key = 'same-key'`).Scan(&storedDoc); err != nil {
+	if err := admin.QueryRow(ctx, `SELECT document_id::text FROM documents.document_create_idempotency WHERE idempotency_key = 'same-key'`).Scan(&storedDoc); err != nil {
 		t.Fatal(err)
 	}
 	if storedDoc != documentA {
 		t.Fatalf("document=%s", storedDoc)
 	}
 
-	if _, err := restarted.Exec(ctx, `SELECT documents.purge_expired_write_grants()`); err != nil {
+	if err := withTx(ctx, restarted, func(tx pgx.Tx) error {
+		_, _, err := RunRetention(ctx, tx)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := restarted.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, claims.JWTID).Scan(&n); err != nil {
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1`, claims.JWTID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
 		t.Fatalf("live replay marker removed, rows=%d", n)
 	}
-	if err := assertLeastPrivilege(ctx, restarted); err != nil {
-		t.Fatal(err)
-	}
+	runB1R1(t, ctx, admin, restarted)
 
 	if err := execSQL(ctx, url, "infrastructure/migrations/000107_document_create_idempotency.down.sql"); err != nil {
 		t.Fatalf("down 107: %v", err)
@@ -179,45 +191,48 @@ func TestGRANT012DurableReplayAndMigrationChain(t *testing.T) {
 	}
 }
 
-func assertLeastPrivilege(ctx context.Context, pool *pgxpool.Pool) error {
-	var insertAllowed, deleteAllowed bool
-	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('document_runtime', 'documents.write_grant_spent', 'INSERT'), has_table_privilege('document_runtime', 'documents.write_grant_spent', 'DELETE')`).Scan(&insertAllowed, &deleteAllowed); err != nil {
-		return err
+func openObservedPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
 	}
-	if !insertAllowed || deleteAllowed {
-		return fmt.Errorf("document_runtime insert=%t delete=%t", insertAllowed, deleteAllowed)
+	database.ConfigurePool(cfg)
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func applicationURL(admin string) string {
+	cfg, err := pgx.ParseConfig(admin)
+	if err != nil {
+		return admin
 	}
-	if _, err := pool.Exec(ctx, `GRANT document_runtime TO CURRENT_USER`); err != nil {
-		return err
-	}
-	tenantID := uuid.NewString()
-	otherTenant := uuid.NewString()
-	tx, err := pool.Begin(ctx)
+	return fmt.Sprintf("postgres://document_app:document_app@%s:%d/%s?sslmode=disable", cfg.Host, cfg.Port, cfg.Database)
+}
+
+func createDocumentApp(ctx context.Context, adminURL string) error {
+	conn, err := pgx.Connect(ctx, adminURL)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SET LOCAL ROLE document_runtime`); err != nil {
+	defer conn.Close(ctx)
+	results, err := conn.PgConn().Exec(ctx, `
+		CREATE ROLE document_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD 'document_app';
+		GRANT document_runtime TO document_app;
+		GRANT USAGE ON SCHEMA documents TO document_app;
+		GRANT SELECT, INSERT, UPDATE ON
+			documents.documents,
+			documents.document_versions,
+			documents.document_files,
+			documents.document_attachments,
+			documents.pod_delivery_action_upload_intent,
+			documents.pod_delivery_action_evidence
+		TO document_app`).ReadAll()
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO documents.write_grant_spent (
-			jti, iss, aud, operation, tenant_id, company_id, subject_id,
-			request_binding_hash, resource_type, expires_at
-		) VALUES ($1, 'bintrans/api-gateway', 'bintrans/document-service', 'document.create', $2, $3, $3, $4, 'parent_resource', now() + interval '1 hour')`,
-		uuid.NewString(), tenantID, uuid.NewString(), strings.Repeat("ab", 32)); err != nil {
-		return fmt.Errorf("tenant insert: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO documents.write_grant_spent (
-			jti, iss, aud, operation, tenant_id, company_id, subject_id,
-			request_binding_hash, resource_type, expires_at
-		) VALUES ($1, 'bintrans/api-gateway', 'bintrans/document-service', 'document.create', $2, $3, $3, $4, 'parent_resource', now() + interval '1 hour')`,
-		uuid.NewString(), otherTenant, uuid.NewString(), strings.Repeat("cd", 32)); err == nil {
-		return fmt.Errorf("foreign tenant insert was allowed")
+	for _, result := range results {
+		if result.Err != nil {
+			return result.Err
+		}
 	}
 	return nil
 }

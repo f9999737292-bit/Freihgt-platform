@@ -38,6 +38,9 @@ func (r *AttachmentRepository) FindByIdempotency(ctx context.Context, tenantID u
 }
 
 func (r *AttachmentRepository) Insert(ctx context.Context, item domain.Attachment) error {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return apperrors.Forbidden("document write authority is unavailable")
+	}
 	if writegrant.Present(ctx) {
 		return r.insertWithGrant(ctx, item)
 	}
@@ -65,6 +68,9 @@ func (r *AttachmentRepository) Get(ctx context.Context, tenantID, documentID, at
 }
 
 func (r *AttachmentRepository) Finalize(ctx context.Context, tenantID, documentID, attachmentID uuid.UUID, at time.Time) (*domain.Attachment, error) {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return nil, apperrors.Forbidden("document write authority is unavailable")
+	}
 	if writegrant.Present(ctx) {
 		return r.finalizeWithGrant(ctx, tenantID, documentID, attachmentID, at)
 	}
@@ -261,6 +267,19 @@ func (r *AttachmentRepository) CountAudit(ctx context.Context, tenantID, attachm
 	return n, err
 }
 
+func attachmentOnTx(ctx context.Context, tx pgx.Tx, tenantID, documentID, attachmentID uuid.UUID) (*domain.Attachment, error) {
+	row := tx.QueryRow(ctx, `
+		SELECT id, document_id, tenant_id, document_version_id, file_name, media_type,
+			size_bytes, sha256, storage_key, status, idempotency_key, created_at, finalized_at
+		FROM documents.document_attachments
+		WHERE id = $1 AND document_id = $2 AND tenant_id = $3`, attachmentID, documentID, tenantID)
+	item, err := scanDocumentAttachment(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperrors.NotFound("attachment not found")
+	}
+	return item, err
+}
+
 func scanDocumentAttachment(row pgx.Row) (*domain.Attachment, error) {
 	var item domain.Attachment
 	err := row.Scan(
@@ -340,7 +359,14 @@ func (r *AttachmentRepository) finalizeWithGrant(ctx context.Context, tenantID, 
 		return nil, mapGrantErr(err)
 	}
 	if replay {
-		return r.Get(ctx, tenantID, documentID, attachmentID)
+		item, err := attachmentOnTx(ctx, tx, tenantID, documentID, attachmentID)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, mapDBError(err)
+		}
+		return item, nil
 	}
 	row := tx.QueryRow(ctx, `
 		UPDATE documents.document_attachments
@@ -351,7 +377,14 @@ func (r *AttachmentRepository) finalizeWithGrant(ctx context.Context, tenantID, 
 		attachmentID, documentID, tenantID, at)
 	item, err := scanDocumentAttachment(row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return r.Get(ctx, tenantID, documentID, attachmentID)
+		item, err = attachmentOnTx(ctx, tx, tenantID, documentID, attachmentID)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, mapDBError(err)
+		}
+		return item, nil
 	}
 	if err != nil {
 		return nil, err

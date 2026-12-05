@@ -37,11 +37,19 @@ type attachmentPersistence interface {
 }
 
 type AttachmentService struct {
-	docs     DocumentStore
-	store    storage.ObjectStore
-	repo     attachmentPersistence
-	verifier SignatureVerifier
-	maxByte  int64
+	docs          DocumentStore
+	store         storage.ObjectStore
+	repo          attachmentPersistence
+	verifier      SignatureVerifier
+	maxByte       int64
+	enforceGrants bool
+}
+
+// RequireVerifiedWrites closes protected attachment writes that have no verified grant.
+func (s *AttachmentService) RequireVerifiedWrites() {
+	if s != nil {
+		s.enforceGrants = true
+	}
 }
 
 func NewAttachmentService(docs DocumentStore, store storage.ObjectStore, repo *repository.AttachmentRepository) *AttachmentService {
@@ -60,6 +68,12 @@ type CreateAttachmentInput struct {
 }
 
 func (s *AttachmentService) Create(ctx context.Context, documentID uuid.UUID, in CreateAttachmentInput) (*domain.Attachment, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentAttachmentCreate); err != nil {
+		return nil, err
+	}
 	if documentID == uuid.Nil || in.TenantID == uuid.Nil {
 		return nil, apperrors.Validation("document and tenant are required", nil)
 	}
@@ -213,6 +227,12 @@ func (s *AttachmentService) OpenFinalized(ctx context.Context, tenantID, documen
 }
 
 func (s *AttachmentService) Finalize(ctx context.Context, tenantID, documentID, attachmentID uuid.UUID, actor *uuid.UUID) (*domain.Attachment, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpDocumentAttachmentFinalize); err != nil {
+		return nil, err
+	}
 	current, err := s.Get(ctx, tenantID, documentID, attachmentID)
 	if err != nil {
 		return nil, err

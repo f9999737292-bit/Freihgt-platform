@@ -70,6 +70,11 @@ func main() {
 		log.Error("write authority verifier is not available", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	if authority != nil {
+		docSvc.RequireVerifiedWrites()
+		attachmentSvc.RequireVerifiedWrites()
+		actionSvc.RequireVerifiedWrites()
+	}
 	router := httpserver.NewRouter(log, db.Pool, docSvc, signingSvc, podSvc, attachmentSvc, shipperSvc, carrierSvc, actionSvc, internalauth.Config{
 		Token:       cfg.PODActionEvidenceShipmentServiceToken,
 		Environment: cfg.Environment,

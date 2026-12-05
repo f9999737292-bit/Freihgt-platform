@@ -15,9 +15,23 @@ import (
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
+func requireProtectedOperation(ctx context.Context, op writeauthority.Operation) error {
+	if !writegrant.Protected(ctx) {
+		return nil
+	}
+	verified, ok := writegrant.From(ctx)
+	if !ok || verified.Claims.Operation != op {
+		return apperrors.Forbidden("document write authority is unavailable")
+	}
+	return nil
+}
+
 func guardDocumentCreate(ctx context.Context, in domain.CreateDocumentInput) error {
 	verified, ok := writegrant.From(ctx)
 	if !ok {
+		if writegrant.Protected(ctx) {
+			return apperrors.Forbidden("document write authority is unavailable")
+		}
 		return nil
 	}
 	if verified.Claims.Operation != writeauthority.OpDocumentCreate {
@@ -41,6 +55,9 @@ func guardDocumentCreate(ctx context.Context, in domain.CreateDocumentInput) err
 func guardDocumentCompany(ctx context.Context, op writeauthority.Operation, documentID, tenantID, ownerCompanyID uuid.UUID) error {
 	verified, ok := writegrant.From(ctx)
 	if !ok {
+		if writegrant.Protected(ctx) {
+			return apperrors.Forbidden("document write authority is unavailable")
+		}
 		return nil
 	}
 	if verified.Claims.Operation != op || verified.Claims.TenantID != tenantID.String() || verified.Claims.CompanyID != ownerCompanyID.String() {

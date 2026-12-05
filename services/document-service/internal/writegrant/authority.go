@@ -22,8 +22,9 @@ const maxBodyBytes = 10 << 20
 
 // Authority is verify-only. It never holds a private key.
 type Authority struct {
-	verifier *writeauthority.Verifier
-	pool     *pgxpool.Pool
+	verifier       *writeauthority.Verifier
+	pool           *pgxpool.Pool
+	enforceRuntime bool
 }
 
 func Load(pool *pgxpool.Pool) (*Authority, error) {
@@ -48,7 +49,7 @@ func Load(pool *pgxpool.Pool) (*Authority, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Authority{verifier: verifier, pool: pool}, nil
+	return &Authority{verifier: verifier, pool: pool, enforceRuntime: true}, nil
 }
 
 func NewForTest(verifier *writeauthority.Verifier, pool *pgxpool.Pool) *Authority {
@@ -85,6 +86,10 @@ func (a *Authority) Require(op writeauthority.Operation) func(http.Handler) http
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if a == nil || a.verifier == nil {
+				respond.Error(w, apperrors.Forbidden("document write authority is unavailable"))
+				return
+			}
+			if a.enforceRuntime && a.pool == nil {
 				respond.Error(w, apperrors.Forbidden("document write authority is unavailable"))
 				return
 			}

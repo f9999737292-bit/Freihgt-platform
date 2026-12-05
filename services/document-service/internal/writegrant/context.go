@@ -20,9 +20,26 @@ type Verified struct {
 }
 
 var (
-	ErrConflict    = errors.New("write grant request binding conflict")
-	ErrUnavailable = errors.New("write grant ledger unavailable")
+	ErrConflict     = errors.New("write grant request binding conflict")
+	ErrUnavailable  = errors.New("write grant ledger unavailable")
+	ErrMissingGrant = errors.New("write grant context is required")
+	ErrUnsafeRole   = errors.New("write grant database role is not safe")
 )
+
+const runtimeRole = "document_runtime"
+
+type protectedKey struct{}
+
+// MarkProtected marks one in-process call as a protected write entrypoint.
+// It is not a request header and it is not a bypass.
+func MarkProtected(ctx context.Context) context.Context {
+	return context.WithValue(ctx, protectedKey{}, true)
+}
+
+func Protected(ctx context.Context) bool {
+	marked, _ := ctx.Value(protectedKey{}).(bool)
+	return marked
+}
 
 func WithVerified(ctx context.Context, v Verified) context.Context {
 	return context.WithValue(ctx, contextKey{}, v)
