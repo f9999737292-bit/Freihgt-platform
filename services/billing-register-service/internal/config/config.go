@@ -11,15 +11,18 @@ import (
 )
 
 type Config struct {
-	ServiceName          string
-	Environment          string
-	HTTPPort             int
-	LogLevel             string
-	DatabaseURL          string
-	PaymentServiceURL    string
+	ServiceName           string
+	Environment           string
+	HTTPPort              int
+	LogLevel              string
+	DatabaseURL           string
+	PaymentServiceURL     string
 	FreightCostServiceURL string
-	InternalServiceToken string
-	Outbox               OutboxConfig
+	InternalServiceToken  string
+	// PODProtectedFlowEnabled gates execution-bound financial writes.
+	// The default is false. Production does not wire a live evidence reader.
+	PODProtectedFlowEnabled bool
+	Outbox                  OutboxConfig
 }
 
 type OutboxConfig struct {
@@ -62,15 +65,16 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		ServiceName:           "billing-register-service",
-		Environment:           getEnv("ENVIRONMENT", "development"),
-		HTTPPort:              port,
-		LogLevel:              getEnv("LOG_LEVEL", "info"),
-		DatabaseURL:           databaseURL,
-		PaymentServiceURL:     getEnv("PAYMENT_SERVICE_URL", "http://localhost:8090"),
-		FreightCostServiceURL: freightCostURL,
-		InternalServiceToken:  os.Getenv("INTERNAL_SERVICE_TOKEN"),
-		Outbox:                outbox,
+		ServiceName:             "billing-register-service",
+		Environment:             getEnv("ENVIRONMENT", "development"),
+		HTTPPort:                port,
+		LogLevel:                getEnv("LOG_LEVEL", "info"),
+		DatabaseURL:             databaseURL,
+		PaymentServiceURL:       getEnv("PAYMENT_SERVICE_URL", "http://localhost:8090"),
+		FreightCostServiceURL:   freightCostURL,
+		InternalServiceToken:    os.Getenv("INTERNAL_SERVICE_TOKEN"),
+		PODProtectedFlowEnabled: parseBool(getEnv("BILLING_POD_PROTECTED_FLOW_ENABLED", "false")),
+		Outbox:                  outbox,
 	}, nil
 }
 
