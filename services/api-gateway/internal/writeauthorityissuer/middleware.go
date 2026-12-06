@@ -179,12 +179,23 @@ func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 			if resourceID != nil {
 				docID = *resourceID
 			}
-			var attID *string
+			proofReq := DocumentWriteProofRequest{
+				TenantID:   ac.TenantID,
+				CompanyID:  companyID,
+				DocumentID: docID,
+				Operation:  string(op),
+			}
 			if raw, ok := binding[writeauthority.PinAttachmentID].(string); ok && strings.TrimSpace(raw) != "" {
 				v := strings.TrimSpace(raw)
-				attID = &v
+				proofReq.AttachmentID = &v
 			}
-			if err := m.docAuthority.ProveDocumentWrite(r.Context(), ac.TenantID, companyID, docID, attID); err != nil {
+			if versionID, ok := optionalUUIDField(body, "document_version_id", "documentVersionId"); ok {
+				proofReq.DocumentVersionID = &versionID
+			}
+			if shipmentID, ok := optionalUUIDField(body, "shipment_id", "shipmentId"); ok {
+				proofReq.ShipmentID = &shipmentID
+			}
+			if err := m.docAuthority.ProveDocumentWrite(r.Context(), proofReq); err != nil {
 				if errors.Is(err, ErrDocumentResourceAuthorityUnavailable) {
 					respond.Error(w, apperrors.AuthDependencyUnavailable("document resource authority is unavailable"))
 					return
@@ -421,6 +432,24 @@ func stringField(m map[string]any, keys ...string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func optionalUUIDField(body []byte, keys ...string) (string, bool) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return "", false
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", false
+	}
+	raw, ok := stringField(payload, keys...)
+	if !ok {
+		return "", false
+	}
+	if _, err := uuid.Parse(raw); err != nil {
+		return "", false
+	}
+	return raw, true
 }
 
 func readBody(r *http.Request) ([]byte, error) {

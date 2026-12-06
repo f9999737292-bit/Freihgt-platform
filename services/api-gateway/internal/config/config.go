@@ -72,6 +72,9 @@ type Config struct {
 	WriteAuthorityEnabled       bool
 	WriteAuthorityGatewayKID    string
 	WriteAuthorityGatewayKeyPEM string
+	// DocumentOwnershipGatewayToken is the dedicated A2B ownership proof token.
+	// Never reuse the shipment POD token or generic INTERNAL_SERVICE_TOKEN here.
+	DocumentOwnershipGatewayToken string
 }
 
 func Load() (Config, error) {
@@ -224,9 +227,10 @@ func Load() (Config, error) {
 		RfxExcelExchangeEnabled:     parseBool(getEnv("RFX_EXCEL_EXCHANGE_ENABLED", "false")),
 		IntegrationAuthEnabled:      integrationAuthEnabled,
 		IntegrationRateLimitPerMin:  intEnv("INTEGRATION_RATE_LIMIT_PER_MIN", 60),
-		WriteAuthorityEnabled:       parseBool(getEnv("WRITE_AUTHORITY_ENABLED", "false")),
-		WriteAuthorityGatewayKID:    strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_KID")),
-		WriteAuthorityGatewayKeyPEM: strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM")),
+		WriteAuthorityEnabled:         parseBool(getEnv("WRITE_AUTHORITY_ENABLED", "false")),
+		WriteAuthorityGatewayKID:      strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_KID")),
+		WriteAuthorityGatewayKeyPEM:   strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM")),
+		DocumentOwnershipGatewayToken: strings.TrimSpace(os.Getenv("DOCUMENT_OWNERSHIP_GATEWAY_TOKEN")),
 	}
 	if err := validateAnalyticsGatewayCaller(cfg.AnalyticsGatewayCallerToken, cfg.InternalServiceToken); err != nil {
 		return Config{}, err

@@ -22,7 +22,7 @@ func (allowShipmentAuthority) ProveShipmentParent(_ context.Context, tenantID, s
 
 type allowDocumentAuthority struct{}
 
-func (allowDocumentAuthority) ProveDocumentWrite(context.Context, string, string, string, *string) error {
+func (allowDocumentAuthority) ProveDocumentWrite(context.Context, DocumentWriteProofRequest) error {
 	return nil
 }
 

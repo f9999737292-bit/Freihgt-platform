@@ -628,13 +628,14 @@ func newDocumentWriteAuthorityIssuer(cfg config.Config) (*writeauthorityissuer.I
 	httpClient := &http.Client{Timeout: time.Duration(cfg.ProxyTimeoutSeconds) * time.Second}
 	identity := companycontext.NewIdentityClient(httpClient, cfg.Services.Identity)
 	shipmentAuthority := writeauthorityissuer.NewShipmentAuthorityClient(httpClient, cfg.Services.Shipment, cfg.InternalServiceToken)
+	documentAuthority := writeauthorityissuer.NewDocumentAuthorityClient(httpClient, cfg.Services.Document, cfg.DocumentOwnershipGatewayToken)
 	return writeauthorityissuer.NewIssuerMiddleware(
 		true,
 		reg,
 		identity,
 		shipmentAuthority,
 		writeauthorityissuer.NewIdentityPermissionAuthority(identity),
-		writeauthorityissuer.UnavailableDocumentAuthority{},
+		documentAuthority,
 	)
 }
 
