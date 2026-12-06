@@ -59,3 +59,7 @@ From `docs/architecture/cp02b-r1/SECURITY_TEST_MATRIX.md` and `docs/architecture
 - GRANT-020 is an authorization or resource change before the write. A2G2-012 and A2G2-013 are the billing evidence form of that idea. They do not claim GRANT-020 passed.
 
 `services/document-service/internal/http/grant_matrix_test.go` already refuses to mark GRANT-018 or GRANT-020 passed from document-service fixtures.
+
+## Stage assignment
+
+The assertions above are unchanged and not executed. The stage that is responsible for each one is listed in `A2G2_0_1B1_IMPLEMENTATION_CONTRACT.md`. A2G2-0.1C is the stage that runs the full set. No row in this file is a pass.

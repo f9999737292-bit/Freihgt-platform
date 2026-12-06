@@ -16,5 +16,7 @@ Decision freeze on the 0.1A discovery. Baseline remains `origin/main` `69e704a10
 | `MIGRATION_PROPOSAL.md` | UP/DOWN contract without a number and without a file |
 | `AGENT_C_DEPENDENCY.md` | Shipment status owner versus billing |
 | `THREAT_MODEL_AND_SCOPE_0_1B.md` | Residual risks and the later implementation slice |
+| `CANONICAL_FINDINGS_REGISTER_R3.md` | Controller finding identifiers and the separate key-share correction |
+| `A2G2_0_1B1_IMPLEMENTATION_CONTRACT.md` | Login and legacy-privilege plan. Not implemented |
 
-Parallel drafts that do not move this baseline: PR #429 (`8440a56f1199e965ab7f9037f1dfd5d8defc66a1`, document mutation alignment) and PR #430 (`1508fa16a64ba10e923b19563afb0ca927d03238`, control-tower CI database URL). Neither is merged. Migration head on `main` remains `000108`. E2E pin remains `108` in `tests/bintrans-e2e-transport-flow/stand_guard.go`.
+R2 froze this branch at `4e56aa55334ae5b79cf00e95b94a5d911d0fcd0f` on main `69e704a10073eca7e32750e3d4598257a45f95ab`. At R3 preparation, `origin/main` is `64c4cf1b8df9774448f61ec6cac0bc5b0f8a51ae` because PR #429 merged. PR #430 remains an open draft. This branch was not resynced. Migration head remains `000108`. E2E pin remains `108` in `tests/bintrans-e2e-transport-flow/stand_guard.go`.

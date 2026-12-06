@@ -106,9 +106,9 @@ With the protected flag on, each of settlement create, add item, include settlem
 
 | Stage | Scope | Depends on |
 | --- | --- | --- |
-| A2G2-0.1B1 | Billing login and the legacy grants above. No evidence select. No `000108` execute | Controller secret GO. No Agent C code |
-| A2G2-0.1B2 | Definer plus the decision-insert action lock | Agent C owns the decision trigger. Agent B's status update already takes `FOR NO KEY UPDATE` and needs no new writer for the lock to conflict. Agent A owns GRANT-018 HTTP, which this stage does not implement |
-| A2G2-0.1B3 | Five billing paths use the definer on the open transaction and fail closed without a bound context | B1 and B2 |
-| A2G2-0.1C | PostgreSQL tests A2G2-001..045 | B3. Still not GRANT-018 |
+| A2G2-0.1B1 Dedicated Billing Login and Legacy Privileges | Billing login and the legacy grants above. No evidence select. No `000108` execute. Detail in `A2G2_0_1B1_IMPLEMENTATION_CONTRACT.md` | Controller secret GO. No Agent C code |
+| A2G2-0.1B2 Shared Writer Lock Contract and SQL Authority | Definer plus the decision-insert action lock | Agent C owns the decision trigger. Agent B's status update already takes `FOR NO KEY UPDATE` and needs no new writer for the lock to conflict. Agent A owns GRANT-018 HTTP, which this stage does not implement |
+| A2G2-0.1B3 Five-Path Transactional Billing Integration | Five billing paths use the definer on the open transaction and fail closed without a bound context | B1 and B2 |
+| A2G2-0.1C Full PostgreSQL Security and Concurrency Acceptance | PostgreSQL tests A2G2-001..045 and B1-001..020 | B3. Still not GRANT-018 |
 
 Migration numbers are assigned later, in that order. This document does not reserve them.

@@ -18,13 +18,14 @@
 
 ## Residual risks
 
-- An unlocked decision INSERT can still land. The protocol and the future trigger are specified. They are not installed. This is design remediation of J-A2G2-MED-001, not a runtime close.
-- `FOR KEY SHARE` was the wrong reader lock. The matrix corrects it. That is design remediation of J-A2G2-HIGH-001, not a runtime close.
-- The dedicated login is specified. The pool still uses the shared login. J-A2G2-MED-003 is not runtime closed.
-- The protected path no longer uses `LoadShipmentContext`. The code still does. J-A2G2-MED-002 is not runtime closed.
-- Explicit revocation, owner equality with the evidence row, and the refusal to require owner equals carrier are frozen. J-A2G2-LOW-001 is not runtime closed.
-- The definer contract is written and not created. J-A2G2-LOW-002 is not runtime closed.
-- The five paths fail closed in the design when context is unbound. The repository still skips an unbound recheck. J-A2G2-LOW-003 is not runtime closed.
+- An unlocked decision INSERT can still land. The protocol and the future trigger are specified. They are not installed. That is J-A2G2-MED-001. Design status is DESIGN_REMEDIATED. Runtime status is RUNTIME_OPEN.
+- The shared `freight` login can still bypass grants. That is J-A2G2-HIGH-001. The dedicated login is specified and not created.
+- `FOR KEY SHARE` was the wrong reader lock. The matrix corrects it as `ARCH_CORRECTION=KEY_SHARE_NON_KEY_UPDATE_CONFLICT`. It is not J-A2G2-HIGH-001.
+- The protected path is specified to avoid `LoadShipmentContext`. The code still uses it. That is J-A2G2-MED-002. Runtime status is RUNTIME_OPEN.
+- The definer contract is written and not created. That is J-A2G2-MED-003. Runtime status is RUNTIME_OPEN.
+- An unbound repository context still skips Recheck. That is J-A2G2-LOW-001. Runtime status is RUNTIME_OPEN.
+- The legacy HasPOD query still ignores document status. That is J-A2G2-LOW-002. Runtime status is RUNTIME_OPEN.
+- Empty and unknown document statuses are still accepted by `terminalDocument`. That is J-A2G2-LOW-003. Runtime status is RUNTIME_OPEN.
 - J-A2G-MED-002, J-A2G-R1-LOW-001, and J-A2G-R1-LOW-002 stay open at runtime. The covered bit, the status allowlist, and the in-transaction read are specified here and are not in the binary.
 - Table `SELECT` for legacy billing SQL is not row isolation.
 - Tests A2G2-001..045 are specified and not run.
@@ -37,24 +38,20 @@ Recorded in `CONTROLLER_DECISIONS_0_1A_R2.md`. Migration number remains unassign
 
 ## Finding verdicts
 
-| Finding | Verdict |
-| --- | --- |
-| J-A2G2-HIGH-001 | DESIGN_REMEDIATED |
-| J-A2G2-MED-001 | DESIGN_REMEDIATED |
-| J-A2G2-MED-002 | DESIGN_REMEDIATED |
-| J-A2G2-MED-003 | DESIGN_REMEDIATED |
-| J-A2G2-LOW-001 | DESIGN_REMEDIATED |
-| J-A2G2-LOW-002 | DESIGN_REMEDIATED |
-| J-A2G2-LOW-003 | DESIGN_REMEDIATED |
-| J-A2G-MED-002 | DESIGN_REMEDIATED |
-| J-A2G-R1-LOW-001 | DESIGN_REMEDIATED |
-| J-A2G-R1-LOW-002 | DESIGN_REMEDIATED |
+The canonical text, evidence, stage, and tests for J-A2G2-HIGH-001, MED-001, MED-002, MED-003, LOW-001, LOW-002, LOW-003, and LOW-R2-001 are in `CANONICAL_FINDINGS_REGISTER_R3.md`. Design status for those rows is DESIGN_REMEDIATED. Runtime status is RUNTIME_OPEN, except LOW-R2-001, which is documentation. The R1 review body was not available here. The identifier source is the Controller register, not a retrieved review comment.
 
-The J review body was not present on PR #431 when this freeze was written. The mapping follows the Controller task: HIGH-001 is the `FOR KEY SHARE` error, MED-001 is the writer and snapshot protocol, MED-002 is the cross-tenant carrier path, MED-003 is the dedicated login, and the lows are revocation and owner, the definer contract, and the five-path fail-closed tests. None of these are `RUNTIME_CLOSED`.
+J-A2G-MED-002, J-A2G-R1-LOW-001, and J-A2G-R1-LOW-002 remain DESIGN_REMEDIATED and RUNTIME_OPEN. They are earlier billing-guard findings, not the A2G2 identifiers above.
 
 ## Stages, not started
 
-A2G2-0.1B1, A2G2-0.1B2, A2G2-0.1B3, and A2G2-0.1C are defined in the decision record. None is started.
+Names are fixed. There is no B4.
+
+- A2G2-0.1B1 Dedicated Billing Login and Legacy Privileges. Contract: `A2G2_0_1B1_IMPLEMENTATION_CONTRACT.md`.
+- A2G2-0.1B2 Shared Writer Lock Contract and SQL Authority.
+- A2G2-0.1B3 Five-Path Transactional Billing Integration.
+- A2G2-0.1C Full PostgreSQL Security and Concurrency Acceptance.
+
+None is started.
 
 ## 0.1B implementation scope, not started
 
