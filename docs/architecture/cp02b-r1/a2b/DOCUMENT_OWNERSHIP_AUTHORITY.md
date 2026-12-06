@@ -109,3 +109,13 @@ Add `&attachment_id=` for finalize. Send `X-Internal-Service-Token` from the gat
 Accept only HTTP 200 with `authority=document_owner`, and require `document_id`, `tenant_id`, `owner_company_id`, and `operation` to equal the request. For finalize, require `attachment_id` and `attachment_status=DRAFT`. Map 403 to deny and 401/503/timeout to unavailable. Do not cache the proof. Do not log the token or treat the JSON as a write grant. B1 still verifies the grant and the same resource before mutation.
 
 Gateway, shipment-service, and `packages/shared-go/writeauthority` are unchanged in this change.
+
+## Protected mutation alignment
+
+J-A2B-MED-001. A verified grant does not replace the current server status. When a grant is present, `document.file.upload`, `document.attachment.create`, and `document.attachment.finalize` use `domain.AllowOwnershipState` — the same predicate as this proof. The allowed statuses are not wider than the matrix above.
+
+The repository locks the live document row (`id`, `tenant_id`, `deleted_at IS NULL`, `FOR UPDATE`) and repeats tenant, owner company, operation, status, and any supplied version binding before the new row is written. A rejected check rolls the transaction back, including the grant spend. An already committed grant replay still returns the original row and does not apply this denial.
+
+An attachment create that already matches its idempotency key returns that row and does not store a new object. A new object is stored only after the service status check. If the transactional insert then fails, the service deletes that object. PostgreSQL and object storage are not one transaction.
+
+With write authority disabled, these three operations do not carry a grant. That legacy path keeps its previous rules: file upload still blocks only the signed-evidence class, and attachment create/finalize do not gain this matrix. Enabling the runtime is a separate decision. Do not widen the matrix without a Controller decision.

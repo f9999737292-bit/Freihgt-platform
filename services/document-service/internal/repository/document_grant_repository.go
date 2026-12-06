@@ -145,6 +145,45 @@ func (r *DocumentRepository) reuseCreateIdempotency(ctx context.Context, in doma
 	return doc, nil, nil
 }
 
+// rejectProtectedDocumentState locks the live document row and applies the same
+// status matrix as the ownership proof. The caller must not commit when it fails,
+// so a rejected mutation does not keep a grant spend.
+func rejectProtectedDocumentState(ctx context.Context, tx pgx.Tx, operation string, documentID uuid.UUID, tenantID, companyID string, versionID *uuid.UUID) error {
+	const query = `
+		SELECT document_status, owner_company_id::text
+		FROM documents.documents
+		WHERE id = $1 AND tenant_id = $2::uuid AND deleted_at IS NULL
+		FOR UPDATE`
+	var status, owner string
+	err := tx.QueryRow(ctx, query, documentID, tenantID).Scan(&status, &owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apperrors.NotFound("document not found")
+	}
+	if err != nil {
+		return mapDBError(err)
+	}
+	if owner != companyID {
+		return apperrors.Forbidden("document write subject is not authorized")
+	}
+	if !domain.AllowOwnershipState(operation, status, false) {
+		return apperrors.Conflict("document status does not allow this operation", map[string]any{"document_status": status})
+	}
+	if versionID == nil {
+		return nil
+	}
+	var belongs bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM documents.document_versions WHERE id = $1 AND document_id = $2
+		)`, *versionID, documentID).Scan(&belongs); err != nil {
+		return mapDBError(err)
+	}
+	if !belongs {
+		return apperrors.NotFound("document_version_id not found for document")
+	}
+	return nil
+}
+
 func loadDocumentTx(ctx context.Context, tx pgx.Tx, documentID, tenantID string) (*domain.Document, error) {
 	const query = `
 		SELECT id, tenant_id, document_number, document_type, document_status,
@@ -182,6 +221,10 @@ func (r *DocumentRepository) addFileWithGrant(ctx context.Context, documentID uu
 			return nil, err
 		}
 		return file, nil
+	}
+	versionID := in.DocumentVersionID
+	if err := rejectProtectedDocumentState(ctx, tx, string(verified.Claims.Operation), documentID, verified.Claims.TenantID, verified.Claims.CompanyID, &versionID); err != nil {
+		return nil, err
 	}
 	const query = `
 		INSERT INTO documents.document_files (

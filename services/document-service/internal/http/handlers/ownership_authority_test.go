@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
 	"github.com/freight-platform/document-service/internal/repository"
 	"github.com/freight-platform/document-service/internal/service"
+	"github.com/freight-platform/shared-go/internalauth"
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
@@ -86,6 +88,81 @@ func TestOwnershipRouteA2B(t *testing.T) {
 	if missing.Code != http.StatusForbidden || foreign.Body.String() != missing.Body.String() || adminDenied.Body.String() != missing.Body.String() {
 		t.Fatalf("oracle missing=%s foreign=%s admin=%s", missing.Body.String(), foreign.Body.String(), adminDenied.Body.String())
 	}
+}
+
+func TestOwnershipAuthenticationR1(t *testing.T) {
+	tenant := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	company := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	documentID := uuid.MustParse("33333333-3333-4333-8333-333333333333")
+	path := ownershipPath(documentID, company, string(writeauthority.OpDocumentFileUpload))
+	docs := &routeDocs{doc: &domain.Document{
+		ID: documentID, TenantID: tenant, OwnerCompanyID: company,
+		DocumentStatus: domain.DocumentStatusDraft, Version: 2,
+	}}
+	svc := service.NewDocumentService(docs)
+
+	t.Run("R1-010", func(t *testing.T) {
+		router := ownershipRouter(NewOwnershipHandler(svc, "ownership-token"))
+		rec := serveOwnership(router, path, map[string]string{
+			"X-Tenant-ID":              tenant.String(),
+			"X-Internal-Service-Token": "pod-token",
+			"X-Internal-Service-Name":  ownershipGatewayCaller,
+		})
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), ownershipUnauthMessage) {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("R1-011", func(t *testing.T) {
+		t.Setenv(ownershipTokenEnv, "")
+		router := ownershipRouter(NewOwnershipHandlerFromEnv(svc))
+		rec := serveOwnership(router, path, map[string]string{
+			"X-Tenant-ID":              tenant.String(),
+			"X-Internal-Service-Token": "ownership-token",
+			"X-Internal-Service-Name":  ownershipGatewayCaller,
+		})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("R1-012", func(t *testing.T) {
+		const shared = "shared-internal-test-token"
+		t.Setenv(ownershipTokenEnv, shared)
+		t.Setenv("POD_ACTION_EVIDENCE_SHIPMENT_SERVICE_TOKEN", shared)
+		ownership := ownershipRouter(NewOwnershipHandlerFromEnv(svc))
+		pod := chi.NewRouter()
+		pod.Use(internalauth.Config{Token: os.Getenv("POD_ACTION_EVIDENCE_SHIPMENT_SERVICE_TOKEN")}.Middleware)
+		pod.Use(RequireShipmentServiceCaller)
+		pod.Get("/internal/v1/pod-action-evidence", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})
+		wrongName := serveOwnership(ownership, path, map[string]string{
+			"X-Tenant-ID":              tenant.String(),
+			"X-Internal-Service-Token": shared,
+			"X-Internal-Service-Name":  "shipment-service",
+		})
+		accepted := serveOwnership(ownership, path, map[string]string{
+			"X-Tenant-ID":              tenant.String(),
+			"X-Internal-Service-Token": shared,
+			"X-Internal-Service-Name":  ownershipGatewayCaller,
+		})
+		podAsGateway := serveOwnership(pod, "/internal/v1/pod-action-evidence", map[string]string{
+			"X-Internal-Service-Token": shared,
+			"X-Internal-Service-Name":  ownershipGatewayCaller,
+		})
+		podAsShipment := serveOwnership(pod, "/internal/v1/pod-action-evidence", map[string]string{
+			"X-Internal-Service-Token": shared,
+			"X-Internal-Service-Name":  "shipment-service",
+		})
+		if wrongName.Code != http.StatusUnauthorized || accepted.Code != http.StatusOK || podAsGateway.Code != http.StatusForbidden || podAsShipment.Code != http.StatusNoContent {
+			t.Fatalf("ownership-spoof=%d ownership-ok=%d pod-gateway=%d pod-shipment=%d", wrongName.Code, accepted.Code, podAsGateway.Code, podAsShipment.Code)
+		}
+	})
+}
+
+func ownershipRouter(handler *OwnershipHandler) http.Handler {
+	router := chi.NewRouter()
+	router.Get("/internal/v1/documents/{documentId}/write-authority", handler.Get)
+	return router
 }
 
 func ownershipPath(documentID, companyID uuid.UUID, operation string) string {
