@@ -33,7 +33,15 @@ These statements already run in `services/billing-register-service`. Grants are 
 
 ## Cross-schema reads that still need a Controller grant decision
 
-The flag-off statements below read another schema. Table-wide `SELECT` is not approved. A later migration may grant only the listed columns, and only after the Controller accepts that list. Until then these are open privilege decisions. They are not tenant isolation. Each statement already filters by tenant. B1 does not add RLS.
+The flag-off statements below read another schema. Column-level `SELECT` does not establish row-level tenant isolation. A tenant predicate in the statement is not a privilege boundary. Table-wide `SELECT` is not approved. A broad cross-tenant `SELECT` is not approved. `EXECUTE` on `transport.pod_completed_delivery_evidence_exists` and on the future billing authority function is not part of B1. These decisions stay open:
+
+- `B1_CROSS_SCHEMA_COLUMN_GRANTS_APPROVED=NO`
+- `B1_TABLE_WIDE_GRANTS_APPROVED=NO`
+- `B1_BROAD_CROSS_TENANT_SELECT_APPROVED=NO`
+- `B1_AUTHORITY_EXECUTE_GRANTS_APPROVED=NO`
+- `B1_PRIVILEGE_REVIEW_REQUIRED=YES`
+
+The list is `transport.shipments`, `transport.transport_orders`, `transport.transport_order_rate_snapshots`, `rfx.rfx_award_transport_orders`, `documents.documents`, and the core membership tables `core.companies`, `core.company_memberships`, `core.user_roles`, and `core.roles`. Naming them is not approval to grant them. B1 does not add RLS.
 
 | Query | Columns the statement names | Open decision |
 | --- | --- | --- |
@@ -74,7 +82,7 @@ There is no A2G2-0.1B4.
 
 ## Dependencies
 
-PR #429 is merged. Merge commit `64c4cf1b8df9774448f61ec6cac0bc5b0f8a51ae` is `origin/main` at the time this plan was written. Its commits are ancestors of that main. The diff from `69e704a10073eca7e32750e3d4598257a45f95ab` to that main contains no file under `infrastructure/migrations` and does not change `standSchemaVersion`. It does not block the login technically: it changes document-service mutation policy, which B1 does not edit. Controller ordering was PR #429 first, and that merge has happened. This branch was not resynced onto that main.
+PR #429 is merged. Merge commit `64c4cf1b8df9774448f61ec6cac0bc5b0f8a51ae` is `origin/main` at the time this plan was written. Its commits are ancestors of that main. The diff from `69e704a10073eca7e32750e3d4598257a45f95ab` to that main contains no file under `infrastructure/migrations` and does not change `standSchemaVersion`. It does not block the login technically: it changes document-service mutation policy, which B1 does not edit. Controller ordering was PR #429 first, and that merge has happened. R4 merged that main into this branch. The merged ownership contract locks the live document row `FOR UPDATE` and repeats tenant, owner company, and status before a protected mutation. That lock conflicts with the billing reader `FOR SHARE` and does not change it. Evidence immutability is unchanged because PR #429 adds no migration. `CANCELLED`, `ARCHIVED`, and `REJECTED` remain financial revocations. `READY_FOR_SIGNING` remains on the billing allowlist. Document-service runtime activation stays a separate decision, and the billing protected flag stays off. Internal service tokens stay distinct, with no fallback credential.
 
 PR #430 is open and draft. Head observed as `d8d3f52324b37f921403bfb9959dcd6335e0b23f`. It is a control-tower CI database URL change. It does not block B1 technically.
 
@@ -113,4 +121,4 @@ None of these are executed.
 
 ## Publication gate
 
-This plan was prepared while local and remote branch HEAD remained `4e56aa55334ae5b79cf00e95b94a5d911d0fcd0f`. `origin/main` had already moved to `64c4cf1b8df9774448f61ec6cac0bc5b0f8a51ae`. No resync and no push are part of this preparation.
+R3 prepared this plan while the unpublished local head followed `4e56aa55334ae5b79cf00e95b94a5d911d0fcd0f` and `origin/main` had moved to `64c4cf1b8df9774448f61ec6cac0bc5b0f8a51ae`. R3 did not push. R4 merges that main before publication. The privilege flags above stay unapproved.
