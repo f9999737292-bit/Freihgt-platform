@@ -147,6 +147,9 @@ func (s *AttachmentService) Create(ctx context.Context, documentID uuid.UUID, in
 		}
 		return nil, apperrors.Conflict("idempotency key was used for different content", nil)
 	}
+	if err := guardProtectedOwnership(ctx, writeauthority.OpDocumentAttachmentCreate, doc.DocumentStatus, false); err != nil {
+		return nil, err
+	}
 	id := uuid.New()
 	key := fmt.Sprintf("tenants/%s/documents/%s/attachments/%s", in.TenantID, documentID, id)
 	if err := storage.ValidateObjectKey(key); err != nil {
@@ -254,6 +257,9 @@ func (s *AttachmentService) Finalize(ctx context.Context, tenantID, documentID, 
 	}
 	if current.Status == domain.AttachmentStatusFinalized {
 		return current, nil
+	}
+	if err := guardProtectedOwnership(ctx, writeauthority.OpDocumentAttachmentFinalize, doc.DocumentStatus, false); err != nil {
+		return nil, err
 	}
 	if _, err := s.readVerified(ctx, current); err != nil {
 		return nil, err

@@ -19,7 +19,7 @@ import (
 func runB1R1(t *testing.T, ctx context.Context, admin, app *pgxpool.Pool) {
 	t.Helper()
 	base := sampleClaims()
-	runtimeRoleSeen = ""
+	resetObservedRuntimeRole()
 	tx, err := app.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -28,8 +28,8 @@ func runB1R1(t *testing.T, ctx context.Context, admin, app *pgxpool.Pool) {
 	if err != nil || replay {
 		t.Fatalf("B1R1-001 first spend replay=%t err=%v", replay, err)
 	}
-	if runtimeRoleSeen != runtimeRole {
-		t.Fatalf("B1R1-001 runtime role=%s", runtimeRoleSeen)
+	if observedRuntimeRole() != runtimeRole {
+		t.Fatalf("B1R1-001 runtime role=%s", observedRuntimeRole())
 	}
 	var current string
 	if err := tx.QueryRow(ctx, `SELECT current_user`).Scan(&current); err != nil {

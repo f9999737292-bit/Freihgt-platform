@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,9 +19,29 @@ import (
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
-// runtimeRoleSeen records the database role used for the latest ledger statement.
-// Tests read it. Production statements still check the role on every call.
-var runtimeRoleSeen string
+// runtimeRoleObserved records the database role used for the latest ledger statement.
+// Tests read it after the per-transaction role check. The check itself uses the
+// SQL current_user result in local variables and does not read this cell.
+var runtimeRoleObserved struct {
+	mu   sync.Mutex
+	role string
+}
+
+func noteRuntimeRole(role string) {
+	runtimeRoleObserved.mu.Lock()
+	runtimeRoleObserved.role = role
+	runtimeRoleObserved.mu.Unlock()
+}
+
+func resetObservedRuntimeRole() {
+	noteRuntimeRole("")
+}
+
+func observedRuntimeRole() string {
+	runtimeRoleObserved.mu.Lock()
+	defer runtimeRoleObserved.mu.Unlock()
+	return runtimeRoleObserved.role
+}
 
 // Spend inserts the grant jti in the caller's transaction.
 // replay is true only when that jti was already committed with the same authorization tuple.
@@ -292,7 +313,7 @@ func useRuntime(ctx context.Context, tx pgx.Tx, tenantID string) error {
 		_, _ = tx.Exec(ctx, `RESET ROLE`)
 		return ErrUnsafeRole
 	}
-	runtimeRoleSeen = current
+	noteRuntimeRole(current)
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
 		_, _ = tx.Exec(ctx, `RESET ROLE`)
 		return err
