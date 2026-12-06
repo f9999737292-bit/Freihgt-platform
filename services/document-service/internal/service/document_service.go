@@ -30,6 +30,7 @@ type DocumentStore interface {
 type DocumentService struct {
 	documents     DocumentStore
 	objects       storage.ObjectStore
+	attachments   attachmentLookup
 	enforceGrants bool
 }
 
