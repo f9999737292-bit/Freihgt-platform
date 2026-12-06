@@ -18,6 +18,10 @@ POD evidence is not `FINANCIALLY_CLOSED`. A completed evidence row must not be u
 
 There is no cycle. Billing does not wait for `FINANCIALLY_CLOSED` before settlement create. Shipment does not read billing registers.
 
+## Decision writer
+
+Agent C owns inserts into `transport.transport_execution_pod_requirement_decisions`. The current insert trigger does not lock the action. The shared protocol requires the execution lock, then the revision lock, then `FOR NO KEY UPDATE` on the action, then the insert, in one transaction. That trigger is a later C change. This document does not implement it and does not reserve its migration number.
+
 ## Future C task
 
 If shipment status must be proved inside the billing transaction, C exposes a read of the current `transport.shipments.status` for the server shipment tenant, on the caller's querier, without giving billing `shipment_runtime`. C does not add a billing grant. C does not treat a POD row as financial completion. Replay of a denied shipment transition stays in shipment's transaction. This discovery does not change shipment-service.

@@ -1,6 +1,6 @@
 # Integration test matrix
 
-None of these tests are implemented or executed in 0.1A. They are PostgreSQL tests against a billing transaction and the future definer. Fixture tests of `Evaluate` do not satisfy them. Live inter-service HTTP is not part of this matrix.
+None of these tests are implemented or executed. They are design specifications. A row here is not a pass. Fixture tests of `Evaluate` do not satisfy them. Live inter-service HTTP is not part of this matrix.
 
 | ID | Assertion |
 | --- | --- |
@@ -25,7 +25,7 @@ None of these tests are implemented or executed in 0.1A. They are PostgreSQL tes
 | A2G2-019 | An item inserted under the register lock fails the close whose admitted set lacks that shipment, and the status stays `PAID` |
 | A2G2-020 | A denied recheck leaves no settlement, item, link, close, or audit row |
 | A2G2-021 | The billing role can execute the definer and complete one admitted write |
-| A2G2-022 | The billing role cannot select evidence or transport tables and cannot execute `transport.pod_completed_delivery_evidence_exists` |
+| A2G2-022 | The billing login cannot select evidence, intent, execution, revision, action, or decision tables, and cannot execute `transport.pod_completed_delivery_evidence_exists`. Legacy `SELECT` on `transport.shipments` and `documents.documents` is a separate assertion in A2G2-045 |
 | A2G2-023 | A predicate on the function cannot reveal another tenant's row. No broad view is exposed |
 | A2G2-024 | A connection returned to the pool does not keep the billing role or another `SET ROLE` |
 | A2G2-025 | Flag off still creates a settlement from the legacy POD boolean and the current status rules |
@@ -34,6 +34,21 @@ None of these tests are implemented or executed in 0.1A. They are PostgreSQL tes
 | A2G2-028 | The same figures through `CalculateItemAmounts` stay unchanged |
 | A2G2-029 | `ProductionGate(false)` does not call the definer |
 | A2G2-030 | All five paths run in PostgreSQL with the definer on the open transaction, including deny and rollback |
+| A2G2-031 | A decision insert that does not lock the action still commits beside a reader. This demonstrates the residual and is not a closure |
+| A2G2-032 | A connection returned to the pool is still the billing login. A leftover `SET ROLE` fails the checkout |
+| A2G2-033 | `documents.documents.owner_company_id` different from the evidence owner denies |
+| A2G2-034 | A carrier whose tenant is the operating tenant settles a shipment whose tenant differs, through the active slot or participant key |
+| A2G2-035 | `FOR KEY SHARE` on a document does not block an ordinary status update |
+| A2G2-036 | `FOR SHARE` on that document blocks the status update until the reader transaction ends |
+| A2G2-037 | A decision insert that takes `FOR NO KEY UPDATE` on the action waits for the reader's `FOR SHARE` |
+| A2G2-038 | After that wait, the reader or the writer uses the row version returned by the locking statement, not a snapshot taken before the wait |
+| A2G2-039 | `has_table_privilege` and function privilege checks show the billing login is not superuser, not `BYPASSRLS`, not a member of `freight` or the migration role, and cannot `SET ROLE` to them |
+| A2G2-040 | The billing login's privilege on `transport.pod_completed_delivery_evidence_exists` is false |
+| A2G2-041 | An explicit revocation (denied status, `deleted_at`, non-completed intent, inactive revision, or a newer decision) removes current eligibility and leaves the evidence row as history |
+| A2G2-042 | A new `document_versions` row without that revocation leaves the pinned evidence eligible |
+| A2G2-043 | An owner, uploader, or shipper relationship that is not the snapshot buyer or the execution carrier is denied |
+| A2G2-044 | With the flag on, each of the five paths denies when the context has no recheck |
+| A2G2-045 | The billing login can still run the legacy billing writes and the flag-off shipment, document, and actor reads |
 
 ## GRANT-018, GRANT-019, GRANT-020
 

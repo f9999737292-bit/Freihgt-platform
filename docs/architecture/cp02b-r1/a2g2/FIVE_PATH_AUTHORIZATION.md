@@ -12,7 +12,7 @@ Pricing and VAT stay on `CalculateSettlementTotalsDecimal` and `CalculateItemAmo
 - Today the transaction starts inside `CreateSettlement`, after `LoadShipmentContext`, `Admit`, and `SettlementDocumentaryProof`.
 - 0.1B: begin the transaction, re-read shipment, commercial buyer, and carrier on that querier, run Recheck, then evaluate documentary proof from the new covered bit.
 - Evidence: execution-bound mandatory actions need the full pin contract. Optional and unbound do not set the protected bit.
-- Locks: steps 3 through 8 in the lock document. No register.
+- Locks: steps 3 through 9 in the lock document. No register. A missing bound context fails closed when the flag is on.
 - Mutation: insert into `billing.freight_settlements` only after recheck. Existing idempotency key or existing shipment settlement returns that row and does not insert.
 - Commit: `withAuditTx` commit. Deny rolls back.
 - Error: unavailable, unknown, mismatch, stale, forbidden billing tenant, or validation. No new row.
@@ -67,8 +67,8 @@ Pricing and VAT stay on `CalculateSettlementTotalsDecimal` and `CalculateItemAmo
 
 ## Bypass
 
-The repository methods enforce Recheck only when the context carries it. A new handler that calls the repository with a bare context, while the flag is on, skips the reader. 0.1B makes the five repository methods fail closed when the process flag is on and the context has no recheck. That change is not in this discovery.
+The repository methods enforce Recheck only when the context carries it. A new handler that calls the repository with a bare context, while the flag is on, skips the reader. The five methods fail closed when the process flag is on and the context has no recheck. That change is specified and not implemented.
 
-`LoadShipmentContext`'s legacy POD query ignores document status. It remains the flag-off proof. It must not satisfy a mandatory protected action.
+On each of the five paths the covered bit is derived again after the locks and replaces `Admission.Covers` from the first Admit. Empty, unknown, and unsupported document statuses deny. `LoadShipmentContext`'s legacy POD query ignores document status. It remains the flag-off proof. It must not satisfy a mandatory protected action. Flag-off behavior, pricing, and VAT stay as they are.
 
 Direct SQL by the shared `freight` login is outside the service. The privilege document is the control for that, and it is not deployed here.

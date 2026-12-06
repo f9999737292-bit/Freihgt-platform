@@ -6,11 +6,11 @@ Current head on `origin/main` is `000108_pod_completed_delivery_evidence_authori
 
 One UP migration, applied only after a Controller GO:
 
-- Create the billing role described in the privilege document, if that role does not already exist. `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`.
+- Create the billing login described in `CONTROLLER_DECISIONS_0_1A_R2.md`. `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`. No membership in `freight` or the runtime owner roles. Legacy table grants are only the statements the repository already runs. No `SELECT` on evidence, intent, executions, revisions, actions, or decisions.
 - Create the execute-only definer. Owner is the migration role. `search_path = pg_catalog`. The body locks and reads the tables named in the authority document. It does not grant SELECT on those tables.
 - `REVOKE ALL ON FUNCTION ... FROM PUBLIC`.
 - `GRANT EXECUTE` to the billing role only.
-- Do not grant `EXECUTE` on `transport.pod_completed_delivery_evidence_exists` to the billing role.
+- Do not grant `EXECUTE` on `transport.pod_completed_delivery_evidence_exists` to the billing login. A separate later change, still unnumbered, adds `FOR NO KEY UPDATE` of the action inside the decision insert trigger. That writer change is not this function and is not implemented.
 - Do not enable RLS in this migration. Do not alter `000108`.
 - No new index is required for correctness. The existing evidence subject index and decision version unique key are the lookup paths. An index is added only if the implementation plan measures a sequential scan, and that index is a separate Controller decision.
 

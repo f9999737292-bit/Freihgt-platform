@@ -30,16 +30,17 @@ Not approved for billing.
 
 A new execute-only function, owned by the migration role, `SECURITY DEFINER`, `search_path = pg_catalog`, `VOLATILE`. The function name and migration number are not chosen here.
 
-The billing session uses a new `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS` role. The billing pool's login is that role, or a login that has no ownership and no superuser and can only `SET ROLE` to it inside the checked-out connection, with `RESET ROLE` before the connection returns to the pool. The shared `freight` owner login must not be the billing session. Until that split exists, grants do not constrain billing, because `000103` already records that the shared login can bypass grants.
+Decision 005 replaces the `NOLOGIN` plus `SET ROLE` alternative. The billing pool connects as a dedicated login: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`. It is not a member of `freight` or of the migration, shipment, document, or company roles, so it cannot `SET ROLE` into them. `NOINHERIT` is additional, not the control. The shared `freight` login is not the billing session. The function owner remains the migration role. The login is not that owner and is not a database or schema owner.
 
 The function:
 
 - Runs only on the querier passed from the open billing transaction.
 - Does not read `current_setting` or `xmax` as a tenant proof.
 - Resolves shipment tenant, operating tenant, buyer, and carrier from the tables in the authority document.
-- Locks mutable parent rows in the order in `TRANSACTION_LOCK_ORDER.md` before it returns success. Those locks are held by the caller's transaction. Billing does not receive UPDATE on the locked tables.
-- Returns the pins and the covered bit, or a deny. It does not write billing rows.
-- `REVOKE ALL FROM PUBLIC`. `GRANT EXECUTE` to the billing role only. No SELECT grant on `documents` or `transport` to that role. No `EXECUTE` on `transport.pod_completed_delivery_evidence_exists`.
+- Locks mutable parent rows `FOR SHARE`, and takes no lock that is only `FOR KEY SHARE`, in the order in `TRANSACTION_LOCK_ORDER.md`. Those locks are held by the caller's transaction. The billing login does not receive UPDATE on evidence, executions, revisions, actions, or decisions. The definer owner holds that privilege.
+- Returns `covered` and `deny_code` only, as in `CONTROLLER_DECISIONS_0_1A_R2.md`. It does not write billing rows and it does not use dynamic SQL.
+- `REVOKE ALL FROM PUBLIC`. `GRANT EXECUTE` to the billing login only. No `EXECUTE` on `transport.pod_completed_delivery_evidence_exists`.
+- No `SELECT` for the login on the evidence, intent, execution, revision, action, or decision tables. Legacy `SELECT` on `transport.shipments`, the order and snapshot tables, `rfx.rfx_award_transport_orders`, `documents.documents`, and the core actor tables is listed in the decision record so flag-off SQL still runs. That table grant is not the protected authority.
 
 Cross-tenant carrier billing is the function's predicate, not a bypass of RLS. PUBLIC has no execute. A second pool connection is not used. Rollback of the billing transaction releases the locks taken inside the function.
 

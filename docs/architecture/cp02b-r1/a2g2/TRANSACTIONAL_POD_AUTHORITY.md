@@ -48,13 +48,13 @@ The server row is authoritative.
 
 - Operating tenant and carrier company come from `transport.transport_executions`.
 - Admit a carrier only when `Subject.ActorKind` is `CARRIER`, `Subject.ActorCompanyID` equals `carrier_company_id`, and `Subject.BillingActorTenant` equals `operating_tenant_id`.
-- The shipment tenant may differ. The reader must not require `transport.shipments.tenant_id = billing tenant`. Today's `LoadShipmentContext` and `GetShipmentStatus` do require that, so a legitimate cross-tenant carrier cannot pass those existing reads. 0.1B must not treat those two queries as the authority read.
+- The shipment tenant may differ. The protected function loads the shipment by id and resolves the execution from `transport.transport_execution_active_shipments` or the participant key using that server tenant. It admits the carrier only when the actor tenant is `operating_tenant_id` and the actor company is `carrier_company_id`. Today's `LoadShipmentContext` and `GetShipmentStatus` filter `tenant_id` to the actor and are not called on this path. Unknown and unauthorized shipments return the same `POD_AUTHORITY_DENIED`. The function does not return the foreign shipment row.
 
 ## Cross-tenant contract
 
 Document tenant equals operating tenant, which is already a CHECK on the evidence and intent tables. Evidence `shipment_tenant_id` must equal the action and the shipment row. It is not rewritten to the billing tenant. A billing tenant that is neither the shipment tenant of a buyer nor the operating tenant of the carrier is denied. A document whose `tenant_id` differs from the evidence operating tenant is denied.
 
-Company equality that is specified here is actor-to-buyer or actor-to-execution-carrier, plus `documents.documents.owner_company_id = documents.pod_delivery_action_evidence.owner_company_id`. Equating that owner to the carrier is not a rule in `000108` or in the evidence CHECK. It stays an open decision.
+Company equality is actor-to-buyer or actor-to-execution-carrier, plus `documents.documents.owner_company_id = documents.pod_delivery_action_evidence.owner_company_id`. Decision 003 does not require that owner to equal the carrier. `author_driver_id`, `author_company_id`, and `shipper_company_id` are not financial relationships. A scenario that needs them is unsupported.
 
 ## Pins that must match
 
@@ -66,7 +66,7 @@ Mandatory `KNOWN` requires `required_document_type` exactly `POD` and `documents
 
 The completed intent status must be exactly `completed`. `pending` and `uploaded` are deny.
 
-The evidence's `document_version_id` and `document_file_id` must belong to that document, matching `000108`. A later `document_versions` row does not by itself revoke the pinned file. If a later implementation must reject any newer version, that is a Controller decision, not this discovery.
+The evidence's `document_version_id` and `document_file_id` must belong to that document, matching `000108`. Decision 003 freezes that pin. A later `document_versions` row does not revoke it. Explicit revocation is a denied document status, a non-null `deleted_at`, an intent that is not `completed`, a revision that is not `ACTIVE`, membership `SUPERSEDED`, or a newer decision read after the action lock. The pinned row remains the audit record when current eligibility is false.
 
 ## Document status allowlist
 

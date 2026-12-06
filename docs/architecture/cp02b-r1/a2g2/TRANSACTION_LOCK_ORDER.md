@@ -13,9 +13,9 @@ Billing begins transactions with `pool.Begin` and no isolation argument. The ses
 - `documents.documents.owner_company_id` or `tenant_id`
 - `billing.billing_register_items` membership
 
-Yes. A concurrent transaction can commit one of those changes after the recheck statement and before the billing commit. The billing insert does not read the evidence again, so READ COMMITTED will commit the financial row. That is the residual MED-002 window. It is closed only if the recheck holds locks that make the concurrent writer wait until the billing transaction ends.
+A concurrent transaction can commit one of those changes after a statement that did not lock the row. `FOR KEY SHARE` does not stop an ordinary non-key `UPDATE`. The reader lock that conflicts with that update is `FOR SHARE`, as recorded in `LOCK_COMPATIBILITY_MATRIX.md`. After the locking statement returns, the reader reads the row again. A snapshot taken before the wait is not the authorization result.
 
-A new decision version is an INSERT. Locking the previous decision row does not block that insert. The decision writer must lock `transport.transport_execution_actions` for that action before inserting the version, and the reader must lock the same action. The current decision insert path is not shown to take that lock. Until it does, a decision change remains a residual window. This discovery does not mark the authority fully transactional.
+A new decision version is an INSERT. Locking the previous decision row does not block that insert. Two `FOR SHARE` locks also do not block each other, so the decision writer takes `FOR NO KEY UPDATE` on the action, which conflicts with the reader's `FOR SHARE`. `validate_pod_requirement_decision_insert` selects the action and does not lock it. `PODRequirementRepository` does not insert. Integration tests insert directly. Until a later trigger takes `FOR NO KEY UPDATE` on the action in the agreed order, an unlocked insert remains a phantom. `DECISION_WRITER_RUNTIME_IMPLEMENTATION_ALLOWED=NO`.
 
 ## Lock order
 
@@ -23,18 +23,21 @@ When the register id is already known, the billing transaction locks it before a
 
 1. `billing.billing_registers` `FOR UPDATE`, when this write has a register.
 2. `billing.billing_register_items` `FOR UPDATE`, on close, ordered by item id.
-3. `transport.transport_executions` `FOR KEY SHARE`, sorted by id.
-4. `transport.transport_execution_revisions` for `current_revision_id`, `FOR KEY SHARE`, sorted by id.
-5. `transport.transport_execution_actions` for the applicable DELIVERY actions, `FOR KEY SHARE`, sorted by id.
-6. The latest decision row, `FOR KEY SHARE`, sorted by id.
-7. `documents.documents`, `FOR KEY SHARE`, sorted by id.
-8. `documents.pod_delivery_action_upload_intent`, `FOR KEY SHARE`, sorted by id.
+3. `transport.transport_executions` `FOR SHARE`, sorted by id.
+4. `transport.transport_execution_revisions` for `current_revision_id`, `FOR SHARE`, sorted by id.
+5. `transport.transport_execution_actions` for the applicable DELIVERY actions, `FOR SHARE`, sorted by id.
+6. After step 5 returns, read the latest decision. Do not lock the old decision row in place of the action.
+7. `documents.documents` `FOR SHARE`, sorted by id, then re-read status, `deleted_at`, and `owner_company_id`.
+8. `documents.pod_delivery_action_upload_intent` `FOR SHARE`, sorted by id, then re-read `status`.
+9. `documents.pod_delivery_action_evidence` `FOR SHARE` so a `DELETE` waits. The update trigger already rejects changes.
 
 The evidence row is not locked for mutation because its trigger rejects updates. The document and the intent are the mutable parents. Locks are taken inside the definer function on the caller's transaction, so they release on commit and on rollback. Billing is not granted UPDATE.
 
-Two billing transactions that follow this order wait instead of deadlocking. A deadlock appears if one path locks an execution before a register and another path locks that register before the execution. Create-settlement has no register, so it starts at step 3. Close, add item, and include-settlement start at step 1. They do not cycle with create-settlement. Include-in-register must recheck and take steps 3 through 8 before it inserts a new register, and it must not lock an existing foreign register after those steps.
+Two billing transactions that follow this order wait instead of deadlocking. A deadlock appears if one path locks an execution before a register and another path locks that register before the execution. Create-settlement has no register, so it starts at step 3. Close, add item, and include-settlement start at step 1. They do not cycle with create-settlement. Include-in-register must recheck and take steps 3 through 9 before it inserts a new register, and it must not lock an existing foreign register after those steps.
 
-Shipment's financial guard locks executions `FOR UPDATE` in sorted id order and then calls `000108`. `FOR UPDATE` conflicts with `FOR KEY SHARE`, so shipment and billing wait. They do not deadlock unless billing inverts the execution id order. Billing uses the same ascending id order.
+The decision writer locks the execution before the revision and the revision before `FOR NO KEY UPDATE` on the action. Locking the action first, then waiting for the execution, deadlocks with a billing transaction that already holds the execution `FOR SHARE` and is waiting for the action.
+
+Shipment's financial guard locks executions `FOR UPDATE` in sorted id order and then calls `000108`. `FOR UPDATE` conflicts with billing's `FOR SHARE`. Both use ascending execution ids, so they wait. They do not deadlock on that order.
 
 ## Scenario results
 
@@ -45,7 +48,7 @@ Shipment's financial guard locks executions `FOR UPDATE` in sorted id order and 
 | Active revision replaced | Locks 3 and 4 | Deny `POD_REVISION_STALE` | Same | Waits for shipment's execution lock | Same |
 | Decision changed, writer locks the action | Locks 5 and 6 | Deny when the new latest row is not the admitted policy | Same | Waits | Same |
 | Decision inserted without the action lock | READ COMMITTED statement snapshot | Residual allow. Not accepted as closed | n/a | None | Must not be treated as success of MED-002 |
-| Newer document version row, same pinned file | Pin check only | Still valid under the `000108` pin rule | n/a | None | Open only if Controller requires latest-version supremacy |
+| Newer document version row, same pinned file | Pin check only | Still eligible. Decision 003: a new version is not revocation | n/a | None | Historical version stays an audit row |
 | Owner company on the document changes | Lock 7 | Deny when it no longer equals evidence `owner_company_id` | Same | Low | Same |
 | Register membership changes | Locks 1 and 2 | `POD_REGISTER_MEMBERSHIP_CHANGED`, status unchanged | Close update is not executed | Waits on the register | Already `CLOSED` returns the row without a second close |
 | Concurrent settlement create | Unique shipment settlement inside the tx, after recheck | One insert. The other returns the existing row or conflicts | The loser rolls back its insert | Low | Existing idempotency key returns the row and does not insert |
