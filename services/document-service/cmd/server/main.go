@@ -59,6 +59,7 @@ func main() {
 	}
 	attachmentRepo := repository.NewAttachmentRepository(db.Pool)
 	docSvc.UseObjectStore(store)
+	docSvc.UseAttachmentLookup(attachmentRepo)
 	attachmentSvc := service.NewAttachmentService(docRepo, store, attachmentRepo)
 	shipperSvc := service.NewShipperDocumentService(docRepo, attachmentSvc)
 	carrierSvc := service.NewCarrierDocumentService(docRepo, attachmentSvc)

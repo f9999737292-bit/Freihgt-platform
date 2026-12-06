@@ -1,0 +1,142 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/freight-platform/document-service/internal/domain"
+	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/repository"
+	"github.com/freight-platform/document-service/internal/service"
+	"github.com/freight-platform/shared-go/writeauthority"
+)
+
+func TestOwnershipRouteA2B(t *testing.T) {
+	tenant := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	company := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	documentID := uuid.MustParse("33333333-3333-4333-8333-333333333333")
+	token := "gateway-ownership-token"
+	docs := &routeDocs{doc: &domain.Document{
+		ID: documentID, TenantID: tenant, OwnerCompanyID: company,
+		DocumentStatus: domain.DocumentStatusDraft, Version: 2,
+	}}
+	svc := service.NewDocumentService(docs)
+	handler := NewOwnershipHandler(svc, token)
+	router := chi.NewRouter()
+	router.Get("/internal/v1/documents/{documentId}/write-authority", handler.Get)
+	path := ownershipPath(documentID, company, string(writeauthority.OpDocumentFileUpload))
+	auth := map[string]string{
+		"X-Tenant-ID":              tenant.String(),
+		"X-Internal-Service-Token": token,
+		"X-Internal-Service-Name":  ownershipGatewayCaller,
+	}
+
+	t.Run("A2B-004", func(t *testing.T) {
+		rec := serveOwnership(router, path, map[string]string{
+			"X-Tenant-ID":             tenant.String(),
+			"X-Internal-Service-Name": ownershipGatewayCaller,
+		})
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), ownershipUnauthMessage) {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("A2B-005", func(t *testing.T) {
+		nameOnly := serveOwnership(router, path, map[string]string{
+			"X-Tenant-ID":             tenant.String(),
+			"X-Internal-Service-Name": ownershipGatewayCaller,
+		})
+		spoof := serveOwnership(router, path, map[string]string{
+			"X-Tenant-ID":              tenant.String(),
+			"X-Internal-Service-Token": token,
+			"X-Internal-Service-Name":  "shipment-service",
+		})
+		if nameOnly.Code != http.StatusUnauthorized || spoof.Code != http.StatusUnauthorized || nameOnly.Body.String() != spoof.Body.String() {
+			t.Fatalf("name=%d %s spoof=%d %s", nameOnly.Code, nameOnly.Body.String(), spoof.Code, spoof.Body.String())
+		}
+	})
+
+	t.Run("A2B-001", func(t *testing.T) {
+		header := map[string]string{}
+		for key, value := range auth {
+			header[key] = value
+		}
+		header["X-Company-ID"] = uuid.NewString()
+		rec := serveOwnership(router, path, header)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authority":"document_owner"`) || strings.Contains(rec.Body.String(), "document_number") {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	missing := serveOwnership(router, ownershipPath(uuid.New(), company, string(writeauthority.OpDocumentFileUpload)), auth)
+	foreign := serveOwnership(router, ownershipPath(documentID, uuid.New(), string(writeauthority.OpDocumentFileUpload)), auth)
+	admin := map[string]string{}
+	for key, value := range auth {
+		admin[key] = value
+	}
+	admin["X-Role"] = "PLATFORM_ADMIN"
+	adminDenied := serveOwnership(router, ownershipPath(documentID, uuid.New(), string(writeauthority.OpDocumentFileUpload)), admin)
+	if missing.Code != http.StatusForbidden || foreign.Body.String() != missing.Body.String() || adminDenied.Body.String() != missing.Body.String() {
+		t.Fatalf("oracle missing=%s foreign=%s admin=%s", missing.Body.String(), foreign.Body.String(), adminDenied.Body.String())
+	}
+}
+
+func ownershipPath(documentID, companyID uuid.UUID, operation string) string {
+	return "/internal/v1/documents/" + documentID.String() + "/write-authority?company_id=" + companyID.String() + "&operation=" + operation
+}
+
+func serveOwnership(router http.Handler, path string, header map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for key, value := range header {
+		req.Header.Set(key, value)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+type routeDocs struct {
+	doc *domain.Document
+}
+
+func (s *routeDocs) CompanyExists(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, errors.New("write")
+}
+func (s *routeDocs) ShipmentExists(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, errors.New("write")
+}
+func (s *routeDocs) CreateDocument(context.Context, domain.CreateDocumentInput) (*domain.Document, *domain.DocumentVersion, error) {
+	return nil, nil, errors.New("write")
+}
+func (s *routeDocs) GetDetail(context.Context, uuid.UUID, uuid.UUID) (*repository.DocumentDetail, error) {
+	return nil, errors.New("write")
+}
+func (s *routeDocs) List(context.Context, domain.ListDocumentsFilter) ([]domain.Document, int, error) {
+	return nil, 0, errors.New("write")
+}
+func (s *routeDocs) GetByIDAndTenant(_ context.Context, id, tenantID uuid.UUID) (*domain.Document, error) {
+	if s.doc == nil || s.doc.ID != id || s.doc.TenantID != tenantID {
+		return nil, apperrors.NotFound("document not found")
+	}
+	return s.doc, nil
+}
+func (s *routeDocs) HasVersions(context.Context, uuid.UUID) (bool, error) { return true, nil }
+func (s *routeDocs) CreateVersion(context.Context, uuid.UUID, domain.CreateDocumentVersionInput) (*domain.DocumentVersion, error) {
+	return nil, errors.New("write")
+}
+func (s *routeDocs) VersionBelongsToDocument(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+func (s *routeDocs) AddFile(context.Context, uuid.UUID, domain.CreateDocumentFileInput) (*domain.DocumentFile, error) {
+	return nil, errors.New("write")
+}
+func (s *routeDocs) UpdateDocumentStatus(context.Context, uuid.UUID, uuid.UUID, string, int) (*domain.Document, error) {
+	return nil, errors.New("write")
+}
