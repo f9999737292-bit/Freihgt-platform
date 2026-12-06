@@ -326,6 +326,9 @@ func (r *AttachmentRepository) insertWithGrant(ctx context.Context, item domain.
 	if replay {
 		return apperrors.Conflict("write grant already spent", nil)
 	}
+	if err := rejectProtectedDocumentState(ctx, tx, string(verified.Claims.Operation), item.DocumentID, verified.Claims.TenantID, verified.Claims.CompanyID, item.DocumentVersionID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO documents.document_attachments (
 			id, document_id, tenant_id, document_version_id, file_name, media_type,
@@ -367,6 +370,9 @@ func (r *AttachmentRepository) finalizeWithGrant(ctx context.Context, tenantID, 
 			return nil, mapDBError(err)
 		}
 		return item, nil
+	}
+	if err := rejectProtectedDocumentState(ctx, tx, string(verified.Claims.Operation), documentID, verified.Claims.TenantID, verified.Claims.CompanyID, nil); err != nil {
+		return nil, err
 	}
 	row := tx.QueryRow(ctx, `
 		UPDATE documents.document_attachments

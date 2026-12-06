@@ -52,6 +52,19 @@ func guardDocumentCreate(ctx context.Context, in domain.CreateDocumentInput) err
 	return nil
 }
 
+// guardProtectedOwnership applies the ownership proof matrix to a mutation that
+// already carries a verified grant. A grant is not a substitute for the current
+// server status. Callers without a grant keep the legacy checks.
+func guardProtectedOwnership(ctx context.Context, operation writeauthority.Operation, status string, hasVersion bool) error {
+	if !writegrant.Present(ctx) {
+		return nil
+	}
+	if domain.AllowOwnershipState(string(operation), status, hasVersion) {
+		return nil
+	}
+	return apperrors.Conflict("document status does not allow this operation", map[string]any{"document_status": status})
+}
+
 func guardDocumentCompany(ctx context.Context, op writeauthority.Operation, documentID, tenantID, ownerCompanyID uuid.UUID) error {
 	verified, ok := writegrant.From(ctx)
 	if !ok {
