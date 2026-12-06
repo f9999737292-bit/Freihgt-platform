@@ -16,7 +16,7 @@ The trusted operating tenant is `operating_tenant_id` of the `transport.transpor
 
 This closes the untrusted-request oracle: an `EXECUTE`-only caller cannot ask about an execution this transaction has not locked or updated, and a custom GUC cannot replace that lock. `FOR SHARE` also sets `xmax`. The only role granted `EXECUTE` is `shipment_runtime`, which already has `UPDATE` on executions from `000103`, so the caller that can execute the function can take `FOR UPDATE`.
 
-It does not close a compromised `shipment_runtime` principal. `000103` already grants that role `SELECT, INSERT, UPDATE` on `transport.transport_executions`, and those tables have no row security policy. A principal that can update executions can lock another tenant's row and then call the function. `000108` does not revoke `000103` and does not treat that principal as an untrusted request.
+It does not close a compromised `shipment_runtime` principal. `000103` already grants that role `SELECT, INSERT, UPDATE` on `transport.transport_executions`, and those tables have no row security policy. A principal that can update executions can lock another tenant's row and then call the function. `000108` does not revoke `000103` and does not treat that principal as an untrusted request. The financial guard uses the same function and does not add tenant isolation for that principal.
 
 Inside the function, `current_user` is the owner and `session_user` stays the login user. The application connects as the database user and may `SET ROLE shipment_runtime`, so the function does not require `session_user = shipment_runtime`. The owner is the migration role. Do not `ALTER OWNER` to `shipment_runtime`.
 

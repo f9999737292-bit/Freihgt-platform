@@ -467,6 +467,10 @@ func TestC1R1PODLifecycleA2C(t *testing.T) {
 			t.Fatal("cancelled financial update changed the shipment")
 		}
 	})
+
+	t.Run("A2C R2 financial binding", func(t *testing.T) {
+		runA2CR2FinancialBinding(t, env, protected, legacy, when)
+	})
 }
 
 type a2cDocument struct {
