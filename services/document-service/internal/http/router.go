@@ -120,5 +120,8 @@ func NewRouter(
 		r.Get("/{operatingTenantId}/{executionId}/{executionActionId}", actionHandler.GetEvidence)
 	})
 
+	ownershipHandler := handlers.NewOwnershipHandlerFromEnv(documentSvc)
+	r.Get("/internal/v1/documents/{documentId}/write-authority", ownershipHandler.Get)
+
 	return r
 }
