@@ -17,7 +17,7 @@ func TestProductionGateStaysDisabled(t *testing.T) {
 	}
 	calls := 0
 	gate.authority = denyAuthority{calls: &calls}
-	if _, err := gate.Admit(context.Background(), uuid.New(), []uuid.UUID{uuid.New()}); err != nil {
+	if _, err := gate.Admit(context.Background(), Subject{}, []uuid.UUID{uuid.New()}); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 0 {
@@ -27,99 +27,105 @@ func TestProductionGateStaysDisabled(t *testing.T) {
 
 func TestProductionGateEnabledFailsClosed(t *testing.T) {
 	gate := ProductionGate(true)
-	_, err := gate.Admit(context.Background(), uuid.New(), []uuid.UUID{uuid.New()})
+	_, err := gate.Admit(context.Background(), carrierSubject(id(1), id(20)), []uuid.UUID{id(2)})
 	assertCode(t, err, apperrors.CodeUnavailable, CodeEvidenceUnavailable)
 }
 
 func TestA2G001MandatoryEvidenceMissing(t *testing.T) {
-	_, err := Evaluate(id(1), id(2), bound(requiredAction(id(1), id(2), id(3), id(4), id(5), EvidenceView{})))
+	subject, view := sameTenant(id(1), id(2), false)
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceRequired)
 }
 
 func TestA2G002CompletedEvidenceAdmits(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	action := requiredAction(tenant, shipment, id(3), id(4), id(5), matchingEvidence(tenant, shipment, id(3), id(4), id(5)))
-	covered, err := Evaluate(tenant, shipment, bound(action))
+	subject, view := sameTenant(id(1), id(2), true)
+	covered, err := Evaluate(subject, id(2), view)
 	if err != nil || !covered {
 		t.Fatalf("covered=%v err=%v", covered, err)
 	}
 }
 
 func TestA2G003LegacyDocumentRejected(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	ev := matchingEvidence(tenant, shipment, id(3), id(4), id(5))
-	ev.LegacyDocumentOnly = true
-	_, err := Evaluate(tenant, shipment, bound(requiredAction(tenant, shipment, id(3), id(4), id(5), ev)))
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].Evidence.LegacyDocumentOnly = true
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeLegacyDocumentRejected)
 }
 
 func TestA2G004ForeignTenantDenied(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	ev := matchingEvidence(id(9), shipment, id(3), id(4), id(5))
-	_, err := Evaluate(tenant, shipment, bound(requiredAction(tenant, shipment, id(3), id(4), id(5), ev)))
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].Evidence.DocumentTenantID = id(9)
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceMismatch)
 }
 
 func TestA2G005WrongActionAndCargoDenied(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	ev := matchingEvidence(tenant, shipment, id(3), id(8), id(5))
-	_, err := Evaluate(tenant, shipment, bound(requiredAction(tenant, shipment, id(3), id(4), id(5), ev)))
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].Evidence.ActionID = id(8)
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceMismatch)
 
-	ev = matchingEvidence(tenant, shipment, id(3), id(4), id(7))
-	_, err = Evaluate(tenant, shipment, bound(requiredAction(tenant, shipment, id(3), id(4), id(5), ev)))
+	subject, view = sameTenant(id(1), id(2), true)
+	view.Actions[0].Evidence.CargoID = id(7)
+	_, err = Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceMismatch)
 }
 
 func TestA2G006OptionalPODDoesNotReplaceLegacyProof(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	action := requiredAction(tenant, shipment, id(3), id(4), id(5), EvidenceView{})
+	subject, view := sameTenant(id(1), id(2), false)
 	optional := false
-	action.PodRequired = &optional
-	covered, err := Evaluate(tenant, shipment, bound(action))
+	view.Actions[0].PodRequired = &optional
+	view.Actions[0].DocumentType = ""
+	covered, err := Evaluate(subject, id(2), view)
 	if err != nil || covered {
 		t.Fatalf("covered=%v err=%v", covered, err)
 	}
 }
 
 func TestA2G007UnknownRequirementDenied(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	action := requiredAction(tenant, shipment, id(3), id(4), id(5), matchingEvidence(tenant, shipment, id(3), id(4), id(5)))
-	action.DecisionState = DecisionUnknown
-	action.PodRequired = nil
-	_, err := Evaluate(tenant, shipment, bound(action))
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].DecisionState = DecisionUnknown
+	view.Actions[0].PodRequired = nil
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeRequirementUnknown)
 
-	action.DecisionFound = false
-	_, err = Evaluate(tenant, shipment, bound(action))
+	view.Actions[0].DecisionFound = false
+	_, err = Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeRequirementUnknown)
 }
 
 func TestA2G008MultistopRequiresEveryAction(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	first := requiredAction(tenant, shipment, id(3), id(4), id(5), matchingEvidence(tenant, shipment, id(3), id(4), id(5)))
-	first.StopID = id(10)
-	second := requiredAction(tenant, shipment, id(3), id(6), id(5), EvidenceView{})
+	subject, view := sameTenant(id(1), id(2), true)
+	second := view.Actions[0]
+	second.ActionID = id(6)
 	second.StopID = id(11)
-	_, err := Evaluate(tenant, shipment, bound(first, second))
+	second.Evidence = EvidenceView{}
+	view.Actions = append(view.Actions, second)
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceRequired)
 
-	second.Evidence = matchingEvidence(tenant, shipment, id(3), id(6), id(5))
-	covered, err := Evaluate(tenant, shipment, bound(first, second))
+	second.Evidence = completedEvidence(view, second)
+	view.Actions[1] = second
+	covered, err := Evaluate(subject, id(2), view)
 	if err != nil || !covered {
 		t.Fatalf("covered=%v err=%v", covered, err)
 	}
 }
 
 func TestA2G009MulticargoRequiresEveryCargo(t *testing.T) {
-	tenant, shipment := id(1), id(2)
-	first := requiredAction(tenant, shipment, id(3), id(4), id(5), matchingEvidence(tenant, shipment, id(3), id(4), id(5)))
-	second := requiredAction(tenant, shipment, id(3), id(6), id(7), matchingEvidence(tenant, shipment, id(3), id(6), id(5)))
-	_, err := Evaluate(tenant, shipment, bound(first, second))
+	subject, view := sameTenant(id(1), id(2), true)
+	second := view.Actions[0]
+	second.ActionID = id(6)
+	second.CargoID = id(7)
+	second.StopID = id(11)
+	second.Evidence = completedEvidence(view, second)
+	second.Evidence.CargoID = id(5)
+	view.Actions = append(view.Actions, second)
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceMismatch)
 
-	second.Evidence = matchingEvidence(tenant, shipment, id(3), id(6), id(7))
-	covered, err := Evaluate(tenant, shipment, bound(first, second))
+	view.Actions[1].Evidence = completedEvidence(view, view.Actions[1])
+	covered, err := Evaluate(subject, id(2), view)
 	if err != nil || !covered {
 		t.Fatalf("covered=%v err=%v", covered, err)
 	}
@@ -127,77 +133,156 @@ func TestA2G009MulticargoRequiresEveryCargo(t *testing.T) {
 
 func TestA2G013UnavailableAuthorityDenied(t *testing.T) {
 	gate := NewGate(denyAuthority{})
-	_, err := gate.Admit(context.Background(), id(1), []uuid.UUID{id(2)})
+	_, err := gate.Admit(context.Background(), carrierSubject(id(1), id(20)), []uuid.UUID{id(2)})
 	assertCode(t, err, apperrors.CodeUnavailable, CodeEvidenceUnavailable)
 }
 
 func TestA2G014DisabledGateIgnoresAuthority(t *testing.T) {
 	gate := Gate{authority: denyAuthority{}}
-	admission, err := gate.Admit(context.Background(), id(1), []uuid.UUID{id(2)})
+	admission, err := gate.Admit(context.Background(), carrierSubject(id(1), id(20)), []uuid.UUID{id(2)})
 	if err != nil || admission.Covers(id(2)) {
 		t.Fatalf("admission=%v err=%v", admission, err)
 	}
 }
 
 func TestHistoricalShipmentKeepsLegacyProof(t *testing.T) {
-	covered, err := Evaluate(id(1), id(2), ShipmentView{})
+	covered, err := Evaluate(carrierSubject(id(1), id(20)), id(2), ShipmentView{})
 	if err != nil || covered {
 		t.Fatalf("covered=%v err=%v", covered, err)
 	}
 }
 
 func TestClientPodRequiredIsNotAnAuthorityInput(t *testing.T) {
-	tenant, shipment := id(1), id(2)
+	subject, view := sameTenant(id(1), id(2), false)
 	clientSaysNotRequired := false
-	action := requiredAction(tenant, shipment, id(3), id(4), id(5), EvidenceView{})
 	_ = clientSaysNotRequired
-	_, err := Evaluate(tenant, shipment, bound(action))
+	_, err := Evaluate(subject, id(2), view)
 	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceRequired)
+}
+
+func TestR1001LegitimateCrossTenantShipment(t *testing.T) {
+	billing := id(1)
+	shipmentTenant := id(3)
+	subject := carrierSubject(billing, id(20))
+	view := executionView(billing, shipmentTenant, id(2), id(20), id(21), true)
+	if view.ShipmentTenantID == view.OperatingTenantID {
+		t.Fatal("cross-tenant fixture collapsed tenants")
+	}
+	covered, err := Evaluate(subject, id(2), view)
+	if err != nil || !covered {
+		t.Fatalf("covered=%v err=%v", covered, err)
+	}
+}
+
+func TestR1002UnauthorizedBillingTenant(t *testing.T) {
+	subject := carrierSubject(id(9), id(20))
+	_, view := sameTenant(id(1), id(2), true)
+	_, err := Evaluate(subject, id(2), view)
+	assertCode(t, err, apperrors.CodeForbidden, CodeUnauthorizedBilling)
+}
+
+func TestR1003WrongDocumentTenant(t *testing.T) {
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].Evidence.DocumentTenantID = id(9)
+	view.Actions[0].Evidence.OperatingTenantID = id(1)
+	_, err := Evaluate(subject, id(2), view)
+	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceMismatch)
+}
+
+func TestR1004WrongStopDenied(t *testing.T) {
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].Evidence.StopID = id(99)
+	_, err := Evaluate(subject, id(2), view)
+	assertCode(t, err, apperrors.CodeValidation, CodeEvidenceMismatch)
+}
+
+func TestR1005EmptyDocumentTypeDenied(t *testing.T) {
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].DocumentType = ""
+	_, err := Evaluate(subject, id(2), view)
+	assertCode(t, err, apperrors.CodeValidation, CodeDocumentTypeMissing)
+}
+
+func TestR1006NonPODDocumentTypeDenied(t *testing.T) {
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].DocumentType = "CMR"
+	_, err := Evaluate(subject, id(2), view)
+	assertCode(t, err, apperrors.CodeValidation, CodeDocumentTypeRejected)
+}
+
+func TestR1009StaleRevisionDenied(t *testing.T) {
+	subject, view := sameTenant(id(1), id(2), true)
+	view.Actions[0].RevisionID = id(77)
+	_, err := Evaluate(subject, id(2), view)
+	assertCode(t, err, apperrors.CodeValidation, CodeRevisionStale)
+}
+
+func TestRequireShipmentSetDetectsMembershipChange(t *testing.T) {
+	ctx := WithShipmentSet(context.Background(), []uuid.UUID{id(2)})
+	if err := RequireShipmentSet(ctx, []uuid.UUID{id(2), id(4)}); err == nil {
+		t.Fatal("changed membership was accepted")
+	}
+	if err := RequireShipmentSet(ctx, []uuid.UUID{id(2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequireShipmentSet(context.Background(), []uuid.UUID{id(9)}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type denyAuthority struct {
 	calls *int
 }
 
-func (a denyAuthority) Load(context.Context, uuid.UUID, uuid.UUID) (ShipmentView, error) {
+func (a denyAuthority) Load(context.Context, Subject, uuid.UUID) (ShipmentView, error) {
 	if a.calls != nil {
 		*a.calls++
 	}
 	return ShipmentView{}, ErrUnavailable
 }
 
-func bound(actions ...ActionView) ShipmentView {
-	return ShipmentView{ExecutionBound: true, Actions: actions}
+func carrierSubject(billingTenant, carrier uuid.UUID) Subject {
+	return Subject{BillingActorTenant: billingTenant, ActorCompanyID: carrier, ActorKind: ActorCarrier}
 }
 
-func requiredAction(tenant, shipment, execution, action, cargo uuid.UUID, ev EvidenceView) ActionView {
+func sameTenant(tenant, shipment uuid.UUID, withEvidence bool) (Subject, ShipmentView) {
+	return carrierSubject(tenant, id(20)), executionView(tenant, tenant, shipment, id(20), id(21), withEvidence)
+}
+
+func executionView(operating, shipmentTenant, shipment, carrier, buyer uuid.UUID, withEvidence bool) ShipmentView {
+	revision := id(30)
+	execution := id(40)
+	actionID := id(4)
+	cargo := id(5)
+	stop := id(10)
+	action := ActionView{
+		ExecutionID: execution, ActionID: actionID, StopID: stop, CargoID: cargo,
+		ShipmentID: shipment, ShipmentTenantID: shipmentTenant, OperatingTenantID: operating,
+		RevisionID: revision, DecisionRevisionID: revision,
+		DecisionFound: true, DecisionState: DecisionKnown, DocumentType: "POD",
+	}
 	required := true
-	return ActionView{
-		ExecutionID:       execution,
-		ActionID:          action,
-		StopID:            id(10),
-		CargoID:           cargo,
-		ShipmentID:        shipment,
-		ShipmentTenantID:  tenant,
-		OperatingTenantID: tenant,
-		DecisionFound:     true,
-		DecisionState:     DecisionKnown,
-		PodRequired:       &required,
-		DocumentType:      "POD",
-		Evidence:          ev,
+	action.PodRequired = &required
+	if withEvidence {
+		action.Evidence = completedEvidence(ShipmentView{
+			OperatingTenantID: operating, ShipmentTenantID: shipmentTenant, ExecutionID: execution,
+		}, action)
+	}
+	return ShipmentView{
+		ExecutionBound: true, ExecutionID: execution,
+		ShipmentTenantID: shipmentTenant, OperatingTenantID: operating,
+		BuyerCompanyID: buyer, CarrierCompanyID: carrier,
+		ActiveRevisionID: revision, RevisionActive: true,
+		Actions: []ActionView{action},
 	}
 }
 
-func matchingEvidence(tenant, shipment, execution, action, cargo uuid.UUID) EvidenceView {
+func completedEvidence(view ShipmentView, action ActionView) EvidenceView {
 	return EvidenceView{
-		Present:           true,
-		OperatingTenantID: tenant,
-		DocumentTenantID:  tenant,
-		ExecutionID:       execution,
-		ActionID:          action,
-		ShipmentID:        shipment,
-		ShipmentTenantID:  tenant,
-		CargoID:           cargo,
+		Present: true, IntentCompleted: true, DocumentStatus: "DRAFT",
+		OperatingTenantID: view.OperatingTenantID, DocumentTenantID: view.OperatingTenantID,
+		ExecutionID: action.ExecutionID, ActionID: action.ActionID, StopID: action.StopID,
+		ShipmentID: action.ShipmentID, ShipmentTenantID: view.ShipmentTenantID, CargoID: action.CargoID,
 	}
 }
 

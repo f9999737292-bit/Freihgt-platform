@@ -11,6 +11,7 @@ import (
 
 	"github.com/freight-platform/billing-register-service/internal/domain"
 	apperrors "github.com/freight-platform/billing-register-service/internal/platform/errors"
+	"github.com/freight-platform/billing-register-service/internal/podguard"
 )
 
 type IncludeSettlementResult struct {
@@ -25,7 +26,13 @@ func (r *BillingRegisterRepository) IncludeSettlement(
 ) (*IncludeSettlementResult, error) {
 	var result IncludeSettlementResult
 	err := r.withRegisterAuditTx(ctx, func(tx pgx.Tx) error {
-		reg, err := getRegisterByIDTx(ctx, tx, registerID, actor.TenantID)
+		var reg *domain.BillingRegister
+		var err error
+		if _, bound := podguard.BoundShipment(ctx); bound {
+			reg, err = lockRegisterByIDTx(ctx, tx, registerID, actor.TenantID)
+		} else {
+			reg, err = getRegisterByIDTx(ctx, tx, registerID, actor.TenantID)
+		}
 		if err != nil {
 			return err
 		}
@@ -72,9 +79,15 @@ func (r *BillingRegisterRepository) IncludeSettlement(
 			if existingItem.RegisterID != registerID {
 				return apperrors.Conflict("settlement is already billed in another register", nil)
 			}
+			if err := recheckBoundShipment(ctx, tx, settlement.ShipmentID); err != nil {
+				return err
+			}
 			result.Register = reg
 			result.Item = existingItem
 			return linkSettlementToRegisterTx(ctx, tx, r.outbox, settlement, registerID, existingItem.ID, existingItem.AmountWithoutVAT)
+		}
+		if err := recheckBoundShipment(ctx, tx, settlement.ShipmentID); err != nil {
+			return err
 		}
 
 		vatRate := settlement.VATRate
@@ -213,6 +226,53 @@ func (r *BillingRegisterRepository) SimulateRegisterAuditFailureForTest(ctx cont
 		_ = reg
 		return errors.New("simulated register audit failure")
 	})
+}
+
+func recheckBoundShipment(ctx context.Context, q podguard.Querier, shipmentID uuid.UUID) error {
+	if err := podguard.Recheck(ctx, q); err != nil {
+		return err
+	}
+	if bound, ok := podguard.BoundShipment(ctx); ok && bound != shipmentID {
+		return apperrors.Conflict("admitted shipment does not match this financial write", map[string]any{"code": podguard.CodeEvidenceMismatch})
+	}
+	return nil
+}
+
+func lockRegisterByIDTx(ctx context.Context, tx pgx.Tx, id, tenantID uuid.UUID) (*domain.BillingRegister, error) {
+	const query = `
+		SELECT id, tenant_id, register_number, customer_company_id, contractor_company_id,
+			contract_id, period_from, period_to, currency_code, vat_rate, status,
+			total_without_vat, vat_amount, total_with_vat, created_at, approved_at, approved_by, updated_at, version
+		FROM billing.billing_registers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+		FOR UPDATE`
+	reg, err := scanRegister(tx.QueryRow(ctx, query, id, tenantID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperrors.NotFound("billing register not found")
+	}
+	return reg, err
+}
+
+func registerShipmentIDsForUpdate(ctx context.Context, tx pgx.Tx, registerID, tenantID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT shipment_id FROM billing.billing_register_items
+		WHERE register_id = $1 AND tenant_id = $2
+		FOR UPDATE`, registerID, tenantID)
+	if err != nil {
+		return nil, mapDBError(err)
+	}
+	defer rows.Close()
+	ids := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, mapDBError(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapDBError(err)
+	}
+	return ids, nil
 }
 
 func getRegisterByIDTx(ctx context.Context, tx pgx.Tx, id, tenantID uuid.UUID) (*domain.BillingRegister, error) {

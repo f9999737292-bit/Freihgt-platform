@@ -14,7 +14,7 @@ Owner: billing-register-service. Shipment status transitions stay with shipment-
 | `POST /v1/freight-settlements/{id}/include-in-register` | `FreightSettlementService.IncludeInRegister` | Buyer, approved settlement |
 | `POST /v1/billing-registers/{id}/close` | `BillingRegisterService.Close` | Buyer, register `PAID` |
 
-The admission runs before `withAuditTx` and `withRegisterAuditTx`. It uses the caller's existing connection only through the injected authority. This build's authority does not open a connection and does not call HTTP.
+The first admission runs before `withAuditTx` and `withRegisterAuditTx`. The bound recheck runs inside that transaction on the same `pgx.Tx`. This build's authority does not open a connection and does not call HTTP.
 
 Internal settlement and payable routes are reads. `SyncPaidFromObligation`, calculate, approve, mark-sent, mark-signed, and mark-paid do not insert a shipment charge. Closing documents copy an existing register. Empty register creation has no shipment yet. Those paths stay on their current rules.
 
@@ -23,31 +23,41 @@ Internal settlement and payable routes are reads. `SyncPaidFromObligation`, calc
 For an execution-bound shipment the authority must return every DELIVERY action and cargo. The latest server decision is the requirement. A client `pod_required` value is not read.
 
 - `KNOWN` and `pod_required=false`: this gate adds no evidence demand. Settlement still uses `documents.documents` when the protected evidence flag is unset. Register item still requires the shipment status above.
-- `KNOWN` and `pod_required=true`: every such action needs one `documents.pod_delivery_action_evidence` row pinned to the operating tenant, document tenant, execution, action, shipment, shipment tenant, and cargo. A `documents.documents` POD row does not replace it. Matching evidence sets `ProtectedEvidenceAccepted` so settlement does not also demand the legacy row.
-- `UNKNOWN`, a missing decision, a missing action list, a pin mismatch, a legacy-only document, or an authority error: the write is not started.
+- `KNOWN` and `pod_required=true`: `required_document_type` must be `POD`. An empty type is `POD_DOCUMENT_TYPE_MISSING`. Any other type is `POD_DOCUMENT_TYPE_REJECTED`. Every such action needs one completed `documents.pod_delivery_action_evidence` row. Document tenant equals operating tenant. Shipment tenant may differ from operating tenant and is checked on its own pin. The row is also pinned to execution, action, stop, shipment, and cargo. The action and the decision must belong to the current active revision. A completed upload intent is required. A cancelled, archived, rejected, or deleted document does not count. A `documents.documents` POD row does not replace the evidence row. Matching evidence sets `ProtectedEvidenceAccepted` so settlement does not also demand the legacy row.
+- `UNKNOWN`, a missing decision, a missing action list, an inactive revision, a pin mismatch, a legacy-only document, or an authority error: the write is not started.
+
+The billing actor is not a substitute for those tenants. A buyer is admitted only when the billing actor tenant equals the shipment tenant and the actor company is the buyer company. A carrier is admitted only when the billing actor tenant equals the operating tenant and the actor company is the carrier company. A foreign billing tenant is `POD_BILLING_TENANT_UNAUTHORIZED`. One billing tenant is never copied onto the shipment, operating, and document pins.
 - A shipment that is not execution-bound stays on the legacy checks.
 
 Completed evidence does not skip shipment status, actor, register status, or amount checks. Amount and VAT functions are unchanged. No payment is created.
 
 ## Sequence for Agent C
 
-Settlement create is allowed at `DELIVERED` as well as `DOCUMENTS_COMPLETED` and `READY_FOR_BILLING`. It does not require or set those later shipment statuses. Register items require `DOCUMENTS_COMPLETED` or `READY_FOR_BILLING` and do not set them. Inclusion does not set `INCLUDED_IN_BILLING_REGISTER`. Register close requires billing status `PAID` and does not set `FINANCIALLY_CLOSED`. Billing never waits for `FINANCIALLY_CLOSED`, so shipment close and settlement create do not form a cycle.
+Shipment-service already rejects `DOCUMENTS_COMPLETED`, `READY_FOR_BILLING`, `INCLUDED_IN_BILLING_REGISTER`, and `FINANCIALLY_CLOSED` without completed evidence when `SHIPMENT_POD_PROTECTED_FLOW_ENABLED` is on. That check uses `transport.pod_completed_delivery_evidence_exists` on the locked execution. Billing does not call that function and does not set those statuses.
+
+Settlement create is allowed at `DELIVERED` as well as `DOCUMENTS_COMPLETED` and `READY_FOR_BILLING`. It does not require or set those later shipment statuses. Register items require `DOCUMENTS_COMPLETED` or `READY_FOR_BILLING` and do not set them. Inclusion does not set `INCLUDED_IN_BILLING_REGISTER`. Register close requires billing status `PAID` and does not set `FINANCIALLY_CLOSED`. A POD row is not proof that the shipment is financially closed. Billing never waits for `FINANCIALLY_CLOSED`, so shipment close and settlement create do not form a cycle. Pricing, currency, VAT, and payment execution stay on their current functions.
+
+## Transaction binding
+
+`Admit` still runs before the billing write transaction. When the gate is enabled, the same admission is bound to that transaction:
+
+- `FreightSettlementService.Create` and `IncludeInRegister` call `podguard.Recheck` on the open `pgx.Tx` before a new settlement or register link is inserted. An existing idempotency or inclusion row is returned without a second insert.
+- `BillingRegisterService.AddItem` and `IncludeSettlement` lock `billing.billing_registers` `FOR UPDATE`, recheck, and compare the admitted shipment id with the row being written.
+- `BillingRegisterService.Close` locks the register and `billing.billing_register_items` `FOR UPDATE`, then requires the locked shipment set to equal the set admitted before the transaction. A register that is already `CLOSED` returns that row. A changed set returns `POD_REGISTER_MEMBERSHIP_CHANGED` and does not update the status.
+
+The recheck uses the open transaction as `podguard.Querier`. It does not call HTTP and it does not acquire another pool connection. This does not re-read evidence tables. Billing has no grant on those tables, so the evidence half of the check is only as strong as the injected authority. Production `UnavailableAuthority` fails in the first `Admit` and does not start the write. `TRANSACTIONAL_AUTHORITY_GUARANTEE` is `PARTIAL`.
 
 ## Evidence reader contract
 
-Agent C and the Controller own the live reader. Billing must not use `shipment_runtime`. The reader returns `podguard.ShipmentView` for the verified tenant and shipment. It runs before the billing write transaction, on a connection that the write transaction does not already hold. It does not call HTTP under that transaction and it does not call `pool.Acquire` while billing locks are held.
+`LIVE_READER_WIRED=NO`. `ProductionGate(true)` keeps `UnavailableAuthority`. Fixture tests construct `podguard.NewGate`. This change does not create a migration, does not grant a role, and does not call migration `000108`.
 
-Until that reader exists, `LIVE_READER_WIRED=NO`. Fixture tests construct `podguard.NewGate`. Live SQL against `documents.pod_delivery_action_evidence` is not executed.
+A future reader needs a separate Controller GO and a dedicated billing identity. That identity is not `shipment_runtime`. It must not receive `EXECUTE` on `transport.pod_completed_delivery_evidence_exists`. `xmax` is not a tenant authorization. Shipment status is not completed evidence. A broad `SELECT`, or a column grant without a proven row boundary, is not part of this contract.
+
+When a reader is authorized, `Authority.Load` must call `podguard.QuerierFrom` during `Recheck` and read through that querier. The returned `ShipmentView` must carry separate shipment and operating tenants, the buyer and carrier companies, the execution id, the active revision, and one action per DELIVERY stop and cargo. Each action carries the current revision, the latest decision, `pod_required`, `required_document_type`, and evidence pins for operating tenant, document tenant, execution, action, stop, shipment, shipment tenant, and cargo, plus a completed intent and a live POD document. Document tenant equals operating tenant. The reader performs no HTTP and takes no second connection while the billing transaction holds locks.
 
 ### DB privilege still required
 
-A dedicated billing role, not `shipment_runtime`, needs `SELECT` only on:
-
-- `transport.transport_execution_actions` and the active-revision row that lists DELIVERY actions for the shipment: execution id, action id, stop id, shipment id, shipment tenant, cargo id, action type
-- `transport.transport_execution_pod_requirement_decisions`: `operating_tenant_id`, `execution_id`, `execution_action_id`, `execution_stop_id`, `shipment_id`, `cargo_id`, `decision_state`, `pod_required`, `required_document_type`, `decision_version`, `execution_revision_id`
-- `documents.pod_delivery_action_evidence`: `operating_tenant_id`, `document_tenant_id`, `execution_id`, `execution_action_id`, `shipment_id`, `shipment_tenant_id`, `cargo_id`
-
-No insert, update, or delete, and no schema-wide grant. This change adds no migration.
+No privilege is granted here. A later Controller GO would name the exact row-isolated read for the pins above. Until that GO, production stays fail-closed.
 
 ## E2E handoff for Agent A
 

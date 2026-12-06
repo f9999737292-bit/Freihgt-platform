@@ -50,16 +50,18 @@ func (s *FreightSettlementService) Create(ctx context.Context, in domain.CreateF
 	if err != nil {
 		return nil, err
 	}
-	admission, err := s.pod.Admit(ctx, in.TenantID, []uuid.UUID{in.ShipmentID})
-	if err != nil {
-		return nil, err
-	}
 	if ctxData == nil {
 		return nil, apperrors.Internal("shipment settlement context is missing", nil)
+	}
+	subject := billingSubject(in.TenantID, in.ActorCompanyID, in.ActorKind)
+	admission, err := s.pod.Admit(ctx, subject, []uuid.UUID{in.ShipmentID})
+	if err != nil {
+		return nil, err
 	}
 	if admission.Covers(in.ShipmentID) {
 		ctxData.ProtectedEvidenceAccepted = true
 	}
+	ctx = bindPodWrite(ctx, s.pod, subject, []uuid.UUID{in.ShipmentID})
 	return s.store.CreateSettlement(ctx, in, ctxData)
 }
 
@@ -177,9 +179,12 @@ func (s *FreightSettlementService) IncludeInRegister(ctx context.Context, settle
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.pod.Admit(ctx, in.TenantID, []uuid.UUID{detail.Settlement.ShipmentID}); err != nil {
+		subject := billingSubject(in.TenantID, in.ActorCompanyID, in.ActorKind)
+		shipmentID := detail.Settlement.ShipmentID
+		if _, err := s.pod.Admit(ctx, subject, []uuid.UUID{shipmentID}); err != nil {
 			return nil, err
 		}
+		ctx = bindPodWrite(ctx, s.pod, subject, []uuid.UUID{shipmentID})
 	}
 	return s.store.IncludeInRegister(ctx, settlementID, in, registerNumber)
 }

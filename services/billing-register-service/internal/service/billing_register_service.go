@@ -160,7 +160,8 @@ func (s *BillingRegisterService) IncludeSettlement(ctx context.Context, register
 	if err := domain.ValidateSettlementActor(actor); err != nil {
 		return nil, err
 	}
-	if err := s.admitSettlement(ctx, actor.TenantID, settlementID); err != nil {
+	ctx, err := s.admitSettlement(ctx, actor, settlementID)
+	if err != nil {
 		return nil, err
 	}
 	return s.registers.IncludeSettlement(ctx, registerID, settlementID, actor)
@@ -204,9 +205,11 @@ func (s *BillingRegisterService) AddItem(ctx context.Context, registerID uuid.UU
 	if err := domain.ValidateShipmentForBilling(status); err != nil {
 		return nil, err
 	}
-	if _, err := s.pod.Admit(ctx, actor.TenantID, []uuid.UUID{in.ShipmentID}); err != nil {
+	subject := billingSubject(actor.TenantID, actor.ActorCompanyID, actor.ActorKind)
+	if _, err := s.pod.Admit(ctx, subject, []uuid.UUID{in.ShipmentID}); err != nil {
 		return nil, err
 	}
+	ctx = bindPodWrite(ctx, s.pod, subject, []uuid.UUID{in.ShipmentID})
 	vatRate := in.VATRate
 	if vatRate == nil {
 		vatRate = reg.VATRate
@@ -334,34 +337,38 @@ func (s *BillingRegisterService) Close(ctx context.Context, registerID uuid.UUID
 	if err := domain.ValidateSettlementActor(actor); err != nil {
 		return nil, err
 	}
-	if err := s.admitRegisterShipments(ctx, registerID, actor.TenantID); err != nil {
+	ctx, err := s.admitRegisterShipments(ctx, registerID, actor)
+	if err != nil {
 		return nil, err
 	}
 	return s.transitionForActor(ctx, registerID, actor, domain.ValidateCloseRegisterStatus, domain.RegisterStatusClosed, domain.RegisterAuditClosed)
 }
 
-func (s *BillingRegisterService) admitSettlement(ctx context.Context, tenantID, settlementID uuid.UUID) error {
+func (s *BillingRegisterService) admitSettlement(ctx context.Context, actor domain.SettlementActorInput, settlementID uuid.UUID) (context.Context, error) {
 	if !s.pod.Enabled() {
-		return nil
+		return ctx, nil
 	}
-	shipmentID, err := s.registers.SettlementShipmentID(ctx, tenantID, settlementID)
+	shipmentID, err := s.registers.SettlementShipmentID(ctx, actor.TenantID, settlementID)
 	if err != nil {
-		return err
+		return ctx, err
 	}
-	_, err = s.pod.Admit(ctx, tenantID, []uuid.UUID{shipmentID})
-	return err
+	subject := billingSubject(actor.TenantID, actor.ActorCompanyID, actor.ActorKind)
+	if _, err := s.pod.Admit(ctx, subject, []uuid.UUID{shipmentID}); err != nil {
+		return ctx, err
+	}
+	return bindPodWrite(ctx, s.pod, subject, []uuid.UUID{shipmentID}), nil
 }
 
-func (s *BillingRegisterService) admitRegisterShipments(ctx context.Context, registerID, tenantID uuid.UUID) error {
+func (s *BillingRegisterService) admitRegisterShipments(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (context.Context, error) {
 	if !s.pod.Enabled() {
-		return nil
+		return ctx, nil
 	}
-	detail, err := s.registers.GetDetailByTenant(ctx, registerID, tenantID)
+	detail, err := s.registers.GetDetailByTenant(ctx, registerID, actor.TenantID)
 	if err != nil {
-		return err
+		return ctx, err
 	}
 	if detail == nil || detail.Register == nil {
-		return apperrors.NotFound("billing register not found")
+		return ctx, apperrors.NotFound("billing register not found")
 	}
 	ids := make([]uuid.UUID, 0, len(detail.Items))
 	seen := map[uuid.UUID]struct{}{}
@@ -375,8 +382,12 @@ func (s *BillingRegisterService) admitRegisterShipments(ctx context.Context, reg
 		seen[item.ShipmentID] = struct{}{}
 		ids = append(ids, item.ShipmentID)
 	}
-	_, err = s.pod.Admit(ctx, tenantID, ids)
-	return err
+	subject := billingSubject(actor.TenantID, actor.ActorCompanyID, actor.ActorKind)
+	if _, err := s.pod.Admit(ctx, subject, ids); err != nil {
+		return ctx, err
+	}
+	ctx = bindPodWrite(ctx, s.pod, subject, ids)
+	return podguard.WithShipmentSet(ctx, ids), nil
 }
 
 func (s *BillingRegisterService) transitionForActor(

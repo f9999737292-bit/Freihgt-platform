@@ -212,6 +212,9 @@ func (r *FreightSettlementRepository) CreateSettlement(ctx context.Context, in d
 			result = *existingShipment
 			return nil
 		}
+		if err := recheckBoundShipment(ctx, tx, in.ShipmentID); err != nil {
+			return err
+		}
 		const insert = `
 			INSERT INTO billing.freight_settlements (
 				tenant_id, shipment_id, transport_order_id, buyer_company_id, carrier_company_id,
@@ -603,7 +606,18 @@ func (r *FreightSettlementRepository) IncludeInRegister(ctx context.Context, set
 	}
 	var result domain.FreightSettlement
 	err = r.withAuditTx(ctx, func(tx pgx.Tx) error {
-		regID, itemID, includeErr := includeSettlementInRegisterTx(ctx, tx, settlement, registerNumber, in.ActorUserID)
+		current, readErr := getSettlementByIDTx(ctx, tx, settlementID, in.TenantID)
+		if readErr != nil {
+			return readErr
+		}
+		if current.BillingRegisterID != nil {
+			result = *current
+			return nil
+		}
+		if err := recheckBoundShipment(ctx, tx, current.ShipmentID); err != nil {
+			return err
+		}
+		regID, itemID, includeErr := includeSettlementInRegisterTx(ctx, tx, current, registerNumber, in.ActorUserID)
 		if includeErr != nil {
 			return includeErr
 		}

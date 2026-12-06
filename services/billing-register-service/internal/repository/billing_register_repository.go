@@ -12,6 +12,7 @@ import (
 
 	"github.com/freight-platform/billing-register-service/internal/domain"
 	apperrors "github.com/freight-platform/billing-register-service/internal/platform/errors"
+	"github.com/freight-platform/billing-register-service/internal/podguard"
 )
 
 type BillingRegisterRepository struct {
@@ -263,6 +264,9 @@ func (r *BillingRegisterRepository) List(ctx context.Context, filter domain.List
 }
 
 func (r *BillingRegisterRepository) AddItem(ctx context.Context, registerID uuid.UUID, amounts domain.ItemAmounts, in domain.CreateBillingRegisterItemInput) (*domain.BillingRegisterItem, error) {
+	if _, bound := podguard.BoundShipment(ctx); bound {
+		return r.addItemGuarded(ctx, registerID, amounts, in)
+	}
 	var result *domain.BillingRegisterItem
 	err := measureDB("billing_register_repository", "add_billing_register_item", func() error {
 		const query = `
@@ -288,6 +292,47 @@ func (r *BillingRegisterRepository) AddItem(ctx context.Context, registerID uuid
 		}
 		result = item
 		return nil
+	})
+	return result, err
+}
+
+func (r *BillingRegisterRepository) addItemGuarded(ctx context.Context, registerID uuid.UUID, amounts domain.ItemAmounts, in domain.CreateBillingRegisterItemInput) (*domain.BillingRegisterItem, error) {
+	var result *domain.BillingRegisterItem
+	err := measureDB("billing_register_repository", "add_billing_register_item", func() error {
+		return r.withRegisterAuditTx(ctx, func(tx pgx.Tx) error {
+			reg, err := lockRegisterByIDTx(ctx, tx, registerID, in.TenantID)
+			if err != nil {
+				return err
+			}
+			if err := domain.ValidateAddItemRegisterStatus(reg.Status); err != nil {
+				return err
+			}
+			if err := recheckBoundShipment(ctx, tx, in.ShipmentID); err != nil {
+				return err
+			}
+			const query = `
+		INSERT INTO billing.billing_register_items (
+			tenant_id, register_id, shipment_id, transport_order_id, route_description,
+			pickup_date, delivery_date, shipper_company_id, consignee_company_id, carrier_company_id,
+			base_amount, extra_charges, penalties, amount_without_vat, vat_rate, vat_amount, amount_with_vat, status
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		RETURNING id, tenant_id, register_id, shipment_id, transport_order_id, route_description,
+			pickup_date, delivery_date, shipper_company_id, consignee_company_id, carrier_company_id,
+			base_amount, extra_charges, penalties, amount_without_vat, vat_rate, vat_amount, amount_with_vat, status, created_at`
+			item, err := scanItem(tx.QueryRow(ctx, query,
+				in.TenantID, registerID, in.ShipmentID, optionalUUID(in.TransportOrderID), optionalString(in.RouteDescription),
+				optionalDate(in.PickupDate), optionalDate(in.DeliveryDate),
+				optionalUUID(in.ShipperCompanyID), optionalUUID(in.ConsigneeCompanyID), optionalUUID(in.CarrierCompanyID),
+				in.BaseAmount, in.ExtraCharges, in.Penalties,
+				amounts.AmountWithoutVAT, optionalFloat(in.VATRate), amounts.VATAmount, amounts.AmountWithVAT,
+				domain.RegisterItemStatusDraft,
+			))
+			if err != nil {
+				return err
+			}
+			result = item
+			return nil
+		})
 	})
 	return result, err
 }
