@@ -2,7 +2,6 @@ package writeauthorityissuer
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -164,9 +163,9 @@ func (c *DocumentAuthorityClient) ProveDocumentWrite(ctx context.Context, req Do
 		return ErrDocumentResourceAuthorityDenied
 	}
 
-	var payload documentOwnershipResponse
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return ErrDocumentResourceAuthorityUnavailable
+	payload, err := decodeOwnershipResponseStrict(body)
+	if err != nil {
+		return err
 	}
 	return c.validateOwnershipResponse(payload, tenantID, companyID, documentID, operation, attachmentID, requestedShipment, finalize)
 }
