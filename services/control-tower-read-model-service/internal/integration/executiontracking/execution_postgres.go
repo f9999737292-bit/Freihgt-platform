@@ -159,11 +159,13 @@ func openExternalExecutionPostgres(ctx context.Context, t *testing.T, adminURL s
 func openEmbeddedExecutionPostgres(ctx context.Context, t *testing.T) (*pgxpool.Pool, error) {
 	t.Helper()
 	port := freePort(t)
+	// Mode C bootstrap catalog must match allowedAdminDBNames (freight_test).
+	// Do not use a distinct embedded-only catalog name that fails effective validation.
 	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
 		Port(port).
 		RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).
 		DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("freight_ct_test").
+		Database("freight_test").
 		Username("freight").
 		Password("freight").
 		Version(embeddedpostgres.V16).
@@ -173,7 +175,7 @@ func openEmbeddedExecutionPostgres(ctx context.Context, t *testing.T) (*pgxpool.
 	}
 	t.Cleanup(func() { _ = pg.Stop() })
 
-	dsn := fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/freight_ct_test?sslmode=disable", port)
+	dsn := fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/freight_test?sslmode=disable", port)
 	if _, err := parseAndValidateTestDatabaseURL(dsn); err != nil {
 		return nil, fmt.Errorf("embedded DSN failed safety validation: %w", err)
 	}

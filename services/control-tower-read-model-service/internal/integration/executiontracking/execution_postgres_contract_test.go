@@ -3,6 +3,7 @@
 package executiontracking
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -90,6 +91,33 @@ func TestCIPG005_LocalEmbeddedFallbackModeSelected(t *testing.T) {
 	}
 	if strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")) != "" {
 		t.Fatal("TEST_DATABASE_URL must be empty for mode C selection assertion")
+	}
+}
+
+func TestR4_002_EmbeddedBootstrapCatalogAccepted(t *testing.T) {
+	dsn := "postgres://freight:freight@127.0.0.1:5432/freight_test?sslmode=disable"
+	if _, err := parseAndValidateTestDatabaseURL(dsn); err != nil {
+		t.Fatalf("Mode C bootstrap catalog freight_test must be accepted: %v", err)
+	}
+	rejected := "postgres://freight:freight@127.0.0.1:5432/freight_ct_test?sslmode=disable"
+	if _, err := parseAndValidateTestDatabaseURL(rejected); err == nil {
+		t.Fatal("legacy freight_ct_test catalog must remain rejected by admin allowlist")
+	}
+}
+
+func TestR4_003_MainStartExecutionPostgresModeC(t *testing.T) {
+	t.Setenv("REQUIRE_TEST_DATABASE", "")
+	t.Setenv("TEST_DATABASE_URL", "")
+	pool := startExecutionPostgres(t)
+	if pool == nil {
+		t.Fatal("expected Mode C pool from startExecutionPostgres")
+	}
+	var db string
+	if err := pool.QueryRow(context.Background(), "select current_database()").Scan(&db); err != nil {
+		t.Fatal(err)
+	}
+	if db != "freight_test" {
+		t.Fatalf("Mode C connected database=%q want freight_test", db)
 	}
 }
 

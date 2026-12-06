@@ -18,6 +18,10 @@ error `start postgres: no version found matching 16.4.0`.
 | B | `TEST_DATABASE_URL` set | Use external disposable DB; **no** embedded fallback on connect failure |
 | C | neither | Preserve local embedded PostgreSQL `V16` (`16.4.0`) |
 
+Mode C bootstrap catalog is `freight_test` (same allowlisted admin/bootstrap name as
+Modes A/B). The previous embedded-only catalog `freight_ct_test` was rejected by
+effective driver validation after embedded start (J-CI-PG-R3-001 / LOW-003).
+
 Safety (0.1B-R2):
 
 - Validate **effective pgx driver config** after `ParseConfig` (not URL hostname alone)
