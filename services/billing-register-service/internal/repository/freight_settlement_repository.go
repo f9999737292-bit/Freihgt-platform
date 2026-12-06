@@ -29,9 +29,12 @@ type ShipmentSettlementContext struct {
 	CurrencyCode        string
 	VATRate             *float64
 	HasPOD              bool
-	PricingModelVersion *string
-	RateSnapshotID      *uuid.UUID
-	PricingSource       *string
+	// ProtectedEvidenceAccepted is set by the billing service after the protected
+	// POD gate admits completed evidence. It is not a client field.
+	ProtectedEvidenceAccepted bool
+	PricingModelVersion       *string
+	RateSnapshotID            *uuid.UUID
+	PricingSource             *string
 }
 
 type SettlementDetail struct {
@@ -175,7 +178,8 @@ func parseSettlementAmountDecimal(raw string) (decimal.Decimal, error) {
 }
 
 func (r *FreightSettlementRepository) CreateSettlement(ctx context.Context, in domain.CreateFreightSettlementInput, ctxData *ShipmentSettlementContext) (*domain.FreightSettlement, error) {
-	if err := domain.ValidateShipmentEligibleForSettlement(ctxData.ShipmentStatus, ctxData.HasPOD); err != nil {
+	proof := domain.SettlementDocumentaryProof(ctxData.HasPOD, ctxData.ProtectedEvidenceAccepted)
+	if err := domain.ValidateShipmentEligibleForSettlement(ctxData.ShipmentStatus, proof); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateSettlementAccess(&domain.FreightSettlement{
@@ -207,6 +211,9 @@ func (r *FreightSettlementRepository) CreateSettlement(ctx context.Context, in d
 		if existingShipment != nil {
 			result = *existingShipment
 			return nil
+		}
+		if err := recheckBoundShipment(ctx, tx, in.ShipmentID); err != nil {
+			return err
 		}
 		const insert = `
 			INSERT INTO billing.freight_settlements (
@@ -599,7 +606,18 @@ func (r *FreightSettlementRepository) IncludeInRegister(ctx context.Context, set
 	}
 	var result domain.FreightSettlement
 	err = r.withAuditTx(ctx, func(tx pgx.Tx) error {
-		regID, itemID, includeErr := includeSettlementInRegisterTx(ctx, tx, settlement, registerNumber, in.ActorUserID)
+		current, readErr := getSettlementByIDTx(ctx, tx, settlementID, in.TenantID)
+		if readErr != nil {
+			return readErr
+		}
+		if current.BillingRegisterID != nil {
+			result = *current
+			return nil
+		}
+		if err := recheckBoundShipment(ctx, tx, current.ShipmentID); err != nil {
+			return err
+		}
+		regID, itemID, includeErr := includeSettlementInRegisterTx(ctx, tx, current, registerNumber, in.ActorUserID)
 		if includeErr != nil {
 			return includeErr
 		}
