@@ -20,6 +20,12 @@ func (allowShipmentAuthority) ProveShipmentParent(_ context.Context, tenantID, s
 	return ShipmentParentProof{ShipmentID: shipmentID, TenantID: tenantID, PartyCompanyIDs: []string{companyID}}, nil
 }
 
+type allowDocumentAuthority struct{}
+
+func (allowDocumentAuthority) ProveDocumentWrite(context.Context, string, string, string, *string) error {
+	return nil
+}
+
 func sevenOperations() []struct {
 	name string
 	op   writeauthority.Operation
@@ -122,7 +128,7 @@ func TestA1_RBAC_AllSevenOperations_PermissionChecked(t *testing.T) {
 	for _, tc := range sevenOperations() {
 		t.Run("deny_without_permission_"+tc.name, func(t *testing.T) {
 			reg := mustRegistry(t)
-			m, err := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, StaticPermissionAuthority{})
+			m, err := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, StaticPermissionAuthority{}, allowDocumentAuthority{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,15 +150,11 @@ func TestA1_RBAC_AllSevenOperations_PermissionChecked(t *testing.T) {
 		})
 
 		t.Run("allow_with_permission_"+tc.name, func(t *testing.T) {
-			if tc.op == writeauthority.OpDocumentCreate {
-				// create remains fail-closed on UnavailableAuthority in production;
-				// positive path uses allowShipmentAuthority here.
-			}
 			reg := mustRegistry(t)
 			perms := StaticPermissionAuthority{
 				userID + "|" + companyID + "|" + string(tc.op): true,
 			}
-			m, err := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms)
+			m, err := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms, allowDocumentAuthority{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +196,7 @@ func TestA1_012_MissingCompanyMembershipDenied(t *testing.T) {
 	})
 	reg := mustRegistry(t)
 	perms := StaticPermissionAuthority{userID + "|" + companyID + "|" + string(writeauthority.OpDocumentCreate): true}
-	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms)
+	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms, nil)
 	h := m.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("next") }))
 	body, _ := json.Marshal(map[string]any{
 		"related_entity_type": "SHIPMENT",
@@ -219,7 +221,7 @@ func TestA1_013_ForeignTenantDenied(t *testing.T) {
 	})
 	reg := mustRegistry(t)
 	perms := StaticPermissionAuthority{userID + "|" + companyID + "|" + string(writeauthority.OpDocumentCreate): true}
-	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms)
+	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms, nil)
 	called := false
 	h := m.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	body, _ := json.Marshal(map[string]any{
@@ -245,7 +247,7 @@ func TestA1_014_PlatformAdminCrossCompanyDenied(t *testing.T) {
 	})
 	reg := mustRegistry(t)
 	perms := StaticPermissionAuthority{userID + "|" + companyID + "|" + string(writeauthority.OpDocumentCreate): true}
-	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms)
+	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms, nil)
 	h := m.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("next") }))
 	body, _ := json.Marshal(map[string]any{
 		"related_entity_type": "SHIPMENT",
@@ -274,7 +276,7 @@ func TestA1_015_SpoofedIdentityHeadersDenied(t *testing.T) {
 	})
 	reg := mustRegistry(t)
 	perms := StaticPermissionAuthority{userID + "|" + companyID + "|" + string(writeauthority.OpDocumentCreate): true}
-	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms)
+	m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, perms, nil)
 	var gotUser, gotTenant string
 	h := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUser = r.Header.Get("X-User-ID")
@@ -316,7 +318,7 @@ func TestA1_017_OperationSubstitutionDenied(t *testing.T) {
 
 func TestA1_027_HeaderAbuseMatrix(t *testing.T) {
 	t.Run("get_strips_client_grant", func(t *testing.T) {
-		m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil)
+		m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil, nil)
 		h := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get(writeauthority.HeaderWriteGrant) != "" {
 				t.Fatal("GET must strip client grant")
@@ -333,7 +335,7 @@ func TestA1_027_HeaderAbuseMatrix(t *testing.T) {
 	})
 
 	t.Run("duplicate_and_mixed_case_stripped", func(t *testing.T) {
-		m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil)
+		m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil, nil)
 		h := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if vals := r.Header.Values(writeauthority.HeaderWriteGrant); len(vals) != 0 {
 				t.Fatalf("expected strip, got %v", vals)
@@ -352,7 +354,7 @@ func TestA1_027_HeaderAbuseMatrix(t *testing.T) {
 	})
 
 	t.Run("issuer_disabled_header_safe", func(t *testing.T) {
-		m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil)
+		m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil, nil)
 		h := ClientGrantStripMiddleware(m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get(writeauthority.HeaderWriteGrant) != "" {
 				t.Fatal("disabled issuer must not forward client grant")
@@ -372,7 +374,7 @@ func TestA1_027_HeaderAbuseMatrix(t *testing.T) {
 		reg := mustRegistry(t)
 		m, _ := NewIssuerMiddleware(true, reg, newIdentityClient(t, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
-		}), allowShipmentAuthority{}, StaticPermissionAuthority{})
+		}), allowShipmentAuthority{}, StaticPermissionAuthority{}, nil)
 		h := m.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("next") }))
 		body, _ := json.Marshal(map[string]any{
 			"related_entity_type": "SHIPMENT",
@@ -401,7 +403,7 @@ func TestA1_027_HeaderAbuseMatrix(t *testing.T) {
 			})
 		})
 		reg := mustRegistry(t)
-		m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, StaticPermissionAuthority{})
+		m, _ := NewIssuerMiddleware(true, reg, identity, allowShipmentAuthority{}, StaticPermissionAuthority{}, nil)
 		h := m.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("must not mint") }))
 		body, _ := json.Marshal(map[string]any{
 			"related_entity_type": "SHIPMENT",
@@ -446,7 +448,7 @@ func TestA1_027_HeaderAbuseMatrix(t *testing.T) {
 		})
 		reg := mustRegistry(t)
 		perms := StaticPermissionAuthority{userID + "|" + companyID + "|" + string(writeauthority.OpDocumentCreate): true}
-		m, _ := NewIssuerMiddleware(true, reg, identity, UnavailableAuthority{}, perms)
+		m, _ := NewIssuerMiddleware(true, reg, identity, UnavailableAuthority{}, perms, nil)
 		h := m.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("MF-A1-001 must fail closed") }))
 		body, _ := json.Marshal(map[string]any{
 			"related_entity_type": "SHIPMENT",

@@ -20,17 +20,21 @@ import (
 
 // IssuerMiddleware attaches document write grants for allowlisted gateway operations.
 type IssuerMiddleware struct {
-	enabled     bool
-	issuer      *writeauthority.Issuer
-	identity    *companycontext.IdentityClient
-	authority   ResourceAuthority
-	permissions PermissionAuthority
-	clock       writeauthority.Clock
+	enabled      bool
+	issuer       *writeauthority.Issuer
+	identity     *companycontext.IdentityClient
+	authority    ResourceAuthority
+	docAuthority DocumentResourceAuthority
+	permissions  PermissionAuthority
+	clock        writeauthority.Clock
 }
 
-func NewIssuerMiddleware(enabled bool, registry *writeauthority.KeyRegistry, identity *companycontext.IdentityClient, authority ResourceAuthority, permissions PermissionAuthority) (*IssuerMiddleware, error) {
+func NewIssuerMiddleware(enabled bool, registry *writeauthority.KeyRegistry, identity *companycontext.IdentityClient, authority ResourceAuthority, permissions PermissionAuthority, docAuthority DocumentResourceAuthority) (*IssuerMiddleware, error) {
 	if authority == nil {
 		authority = UnavailableAuthority{}
+	}
+	if docAuthority == nil {
+		docAuthority = UnavailableDocumentAuthority{}
 	}
 	if permissions == nil {
 		if identity != nil {
@@ -48,12 +52,13 @@ func NewIssuerMiddleware(enabled bool, registry *writeauthority.KeyRegistry, ide
 		}
 	}
 	return &IssuerMiddleware{
-		enabled:     enabled,
-		issuer:      iss,
-		identity:    identity,
-		authority:   authority,
-		permissions: permissions,
-		clock:       writeauthority.SystemClock(),
+		enabled:      enabled,
+		issuer:       iss,
+		identity:     identity,
+		authority:    authority,
+		docAuthority: docAuthority,
+		permissions:  permissions,
+		clock:        writeauthority.SystemClock(),
 	}, nil
 }
 
@@ -152,7 +157,12 @@ func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
+		idem := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 		if op == writeauthority.OpDocumentCreate {
+			if idem == "" {
+				respond.Error(w, apperrors.Validation("Idempotency-Key is required for document.create", nil))
+				return
+			}
 			shipmentID, _ := binding[writeauthority.PinRelatedEntityID].(string)
 			if _, err := m.authority.ProveShipmentParent(r.Context(), ac.TenantID, shipmentID, companyID); err != nil {
 				if errors.Is(err, ErrResourceAuthorityUnavailable) {
@@ -162,9 +172,28 @@ func (m *IssuerMiddleware) Wrap(next http.Handler) http.Handler {
 				respond.Error(w, apperrors.Forbidden("shipment resource authority denied"))
 				return
 			}
+		} else {
+			// Non-create mutations require document/attachment ownership proof.
+			// Shipment parent proof is never a universal allow for existing documents.
+			docID := ""
+			if resourceID != nil {
+				docID = *resourceID
+			}
+			var attID *string
+			if raw, ok := binding[writeauthority.PinAttachmentID].(string); ok && strings.TrimSpace(raw) != "" {
+				v := strings.TrimSpace(raw)
+				attID = &v
+			}
+			if err := m.docAuthority.ProveDocumentWrite(r.Context(), ac.TenantID, companyID, docID, attID); err != nil {
+				if errors.Is(err, ErrDocumentResourceAuthorityUnavailable) {
+					respond.Error(w, apperrors.AuthDependencyUnavailable("document resource authority is unavailable"))
+					return
+				}
+				respond.Error(w, apperrors.Forbidden("document resource authority denied"))
+				return
+			}
 		}
 
-		idem := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 		rbh, err := writeauthority.HashRawBody(r.Method, r.URL.Path, idem, body, "", nil, "", "")
 		if err != nil {
 			respond.Error(w, apperrors.Validation("invalid request binding", map[string]any{"error": err.Error()}))
@@ -206,6 +235,10 @@ func (m *IssuerMiddleware) mapAuthorityError(err error) error {
 		return apperrors.Forbidden("insufficient permission")
 	case errors.Is(err, ErrPermissionAuthorityUnavailable):
 		return apperrors.AuthDependencyUnavailable("permission authority is temporarily unavailable")
+	case errors.Is(err, ErrDocumentResourceAuthorityUnavailable):
+		return apperrors.AuthDependencyUnavailable("document resource authority is unavailable")
+	case errors.Is(err, ErrResourceAuthorityUnavailable):
+		return apperrors.AuthDependencyUnavailable("shipment resource authority is unavailable")
 	default:
 		return apperrors.AuthDependencyUnavailable("authentication service is temporarily unavailable")
 	}

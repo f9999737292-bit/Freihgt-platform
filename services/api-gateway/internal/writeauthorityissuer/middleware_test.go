@@ -16,7 +16,7 @@ import (
 )
 
 func TestDisabledPassthrough(t *testing.T) {
-	m, err := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, UnavailableAuthority{}, nil)
+	m, err := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, UnavailableAuthority{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestMapDuplicateJSONRejected(t *testing.T) {
 
 func TestEnabledFailClosedWithoutMembership(t *testing.T) {
 	reg := mustRegistry(t)
-	m, err := NewIssuerMiddleware(true, reg, nil, UnavailableAuthority{}, StaticPermissionAuthority{})
+	m, err := NewIssuerMiddleware(true, reg, nil, UnavailableAuthority{}, StaticPermissionAuthority{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestEnabledFailClosedWithoutMembership(t *testing.T) {
 }
 
 func TestSigningRecoveryNotGranted(t *testing.T) {
-	m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil)
+	m, _ := NewIssuerMiddleware(false, writeauthority.NewKeyRegistry(), nil, nil, nil, nil)
 	called := false
 	h := m.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
