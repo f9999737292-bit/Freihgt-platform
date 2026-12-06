@@ -13,10 +13,13 @@ import (
 
 	"github.com/freight-platform/shipment-service/internal/domain"
 	apperrors "github.com/freight-platform/shipment-service/internal/platform/errors"
+	"github.com/freight-platform/shipment-service/internal/podauthority"
 )
 
 type ShipmentRepository struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	podFlow  bool
+	evidence podauthority.EvidenceAuthority
 }
 
 func NewShipmentRepository(pool *pgxpool.Pool) *ShipmentRepository {
@@ -516,6 +519,12 @@ func (r *ShipmentRepository) updateStatus(ctx context.Context, id, tenantID uuid
 			return mapDBError(err)
 		}
 		defer tx.Rollback(ctx)
+
+		if r.podFlow && domain.ProtectedFinancialStatus(newStatus) {
+			if err := r.rejectFinancialStatusWithoutPOD(ctx, tx, tenantID, id); err != nil {
+				return err
+			}
+		}
 
 		const query = `
 		UPDATE transport.shipments

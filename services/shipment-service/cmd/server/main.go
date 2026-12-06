@@ -120,6 +120,7 @@ func main() {
 			os.Exit(1)
 		}
 		executionCommands.EnablePODProtectedFlow(podauthority.CommandEvidenceAuthority{})
+		shipmentRepo.EnablePODProtectedFlow(podauthority.CommandEvidenceAuthority{})
 		log.Info("pod protected flow reads completed evidence on the command transaction and fails closed if that function or its execute privilege is missing")
 		if podIssuer == nil {
 			log.Info("pod protected flow is on without a signing key; grant mint stays fail-closed")

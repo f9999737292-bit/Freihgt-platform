@@ -43,6 +43,8 @@ CREATE TABLE documents.pod_delivery_action_evidence (
     shipment_tenant_id uuid NOT NULL,
     cargo_id uuid NOT NULL,
     document_id uuid NOT NULL REFERENCES documents.documents (id),
+    document_version_id uuid NOT NULL,
+    document_file_id uuid NOT NULL,
     CONSTRAINT a2c_evidence_tenant_eq CHECK (document_tenant_id = operating_tenant_id)
 );
 `
@@ -57,6 +59,7 @@ DO $$ BEGIN
     END IF;
 END $$;
 GRANT USAGE ON SCHEMA transport, documents TO shipment_runtime;
+GRANT SELECT, UPDATE ON transport.transport_executions TO shipment_runtime;
 `
 
 func TestC1R1PODLifecycleA2C(t *testing.T) {
@@ -193,9 +196,23 @@ func TestC1R1PODLifecycleA2C(t *testing.T) {
 		if _, err := fnTx.Exec(env.ctx, `SET LOCAL ROLE shipment_runtime`); err != nil {
 			t.Fatal(err)
 		}
+		var unlocked bool
+		if err := fnTx.QueryRow(env.ctx, podauthority.CommandEvidenceQuery, subject.OperatingTenantID, subject.ExecutionID, subject.ExecutionActionID, subject.ShipmentID, subject.ShipmentTenantID, subject.CargoID).Scan(&unlocked); err != nil || unlocked {
+			t.Fatalf("A2C direct call without the execution lock present=%v err=%v", unlocked, err)
+		}
+		if _, err := fnTx.Exec(env.ctx, `SELECT operating_tenant_id FROM transport.transport_executions WHERE id = $1 FOR UPDATE`, subject.ExecutionID); err != nil {
+			t.Fatal(err)
+		}
+		var forged bool
+		if err := fnTx.QueryRow(env.ctx, podauthority.CommandEvidenceQuery, uuid.New(), subject.ExecutionID, subject.ExecutionActionID, subject.ShipmentID, subject.ShipmentTenantID, subject.CargoID).Scan(&forged); err != nil || forged {
+			t.Fatalf("forged tenant parameter present=%v err=%v", forged, err)
+		}
+		if _, err := fnTx.Exec(env.ctx, `SELECT set_config('app.tenant_id', $1, true)`, uuid.NewString()); err != nil {
+			t.Fatal(err)
+		}
 		var present bool
 		if err := fnTx.QueryRow(env.ctx, podauthority.CommandEvidenceQuery, subject.OperatingTenantID, subject.ExecutionID, subject.ExecutionActionID, subject.ShipmentID, subject.ShipmentTenantID, subject.CargoID).Scan(&present); err != nil || !present {
-			t.Fatalf("A2C-007 function present=%v err=%v", present, err)
+			t.Fatalf("A2C-007 locked runtime read present=%v err=%v", present, err)
 		}
 		if actionStatusOf(t, env, pin.id) != domain.ActionStatusPending {
 			t.Fatal("A2C-007 privilege probes completed the delivery")
@@ -335,18 +352,173 @@ func TestC1R1PODLifecycleA2C(t *testing.T) {
 			t.Fatal("A2C-016 pickup was blocked")
 		}
 	})
+
+	t.Run("A2C document semantics", func(t *testing.T) {
+		fx := reachUnloading(t, env, protected, when.Add(10*time.Hour))
+		pin := actionPinOf(t, env, fx.actions[2][0])
+		insertPODDecision(t, env, fx, pin, 1, "KNOWN", c1r1Bool(true), "POD", &fx.revision)
+		insertA2CEvidenceDoc(t, env, pin, fx.operating, pin.execution, pin.id, pin.shipment, pin.tenant, pin.cargo, "completed", false, a2cDocument{tenant: uuid.New()})
+		denyDelivery(t, env, protected, fx, 2, 0, "a2c-foreign-doc-"+fx.execution.String(), when.Add(610*time.Minute), domain.ReasonPODEvidenceRequired)
+		insertA2CEvidenceDoc(t, env, pin, fx.operating, pin.execution, pin.id, pin.shipment, pin.tenant, pin.cargo, "completed", false, a2cDocument{docType: "WAYBILL"})
+		denyDelivery(t, env, protected, fx, 2, 0, "a2c-nonpod-"+fx.execution.String(), when.Add(611*time.Minute), domain.ReasonPODEvidenceRequired)
+		insertA2CEvidenceDoc(t, env, pin, fx.operating, pin.execution, pin.id, pin.shipment, pin.tenant, pin.cargo, "completed", false, a2cDocument{status: "CANCELLED"})
+		denyDelivery(t, env, protected, fx, 2, 0, "a2c-cancelled-doc-"+fx.execution.String(), when.Add(612*time.Minute), domain.ReasonPODEvidenceRequired)
+		insertA2CEvidenceDoc(t, env, pin, fx.operating, pin.execution, pin.id, pin.shipment, pin.tenant, pin.cargo, "completed", false, a2cDocument{relatedShipment: uuid.New()})
+		denyDelivery(t, env, protected, fx, 2, 0, "a2c-doc-shipment-"+fx.execution.String(), when.Add(613*time.Minute), domain.ReasonPODEvidenceRequired)
+		assertNoDeliveryMutation(t, env, fx.ships[0], pin, "a2c-doc-shipment-"+fx.execution.String())
+	})
+
+	t.Run("A2C financial status guard", func(t *testing.T) {
+		fx := reachUnloading(t, env, protected, when.Add(11*time.Hour))
+		pin := actionPinOf(t, env, fx.actions[2][0])
+		setShipmentStatus(t, env, fx.ships[0], domain.ShipmentStatusDelivered)
+		financial := newFinancialService(env, podauthority.CommandEvidenceAuthority{})
+		transition := domain.NewUserTransitionContext(uuid.New(), nil, when.Add(670*time.Minute))
+		ship := reloadShipment(t, env, fx.ships[0])
+		confirmed, err := financial.UpdateStatus(env.ctx, ship.TenantID, ship.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDeliveryConfirmed}, transition)
+		if err != nil || confirmed.Status != domain.ShipmentStatusDeliveryConfirmed {
+			t.Fatalf("DELIVERY_CONFIRMED err=%v status=%v", err, confirmed)
+		}
+		if _, err := financial.UpdateStatus(env.ctx, confirmed.TenantID, confirmed.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); reason(err) != domain.ReasonPODRequirementUnknown {
+			t.Fatalf("missing decision reason=%s err=%v", reason(err), err)
+		}
+		assertFinancialUnchanged(t, env, confirmed, domain.ShipmentStatusDeliveryConfirmed)
+		insertPODDecision(t, env, fx, pin, 1, "UNKNOWN", nil, "", nil)
+		if _, err := financial.UpdateStatus(env.ctx, confirmed.TenantID, confirmed.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); reason(err) != domain.ReasonPODRequirementUnknown {
+			t.Fatalf("unknown decision reason=%s err=%v", reason(err), err)
+		}
+		insertPODDecision(t, env, fx, pin, 2, "KNOWN", c1r1Bool(true), "POD", &fx.revision)
+		if _, err := financial.UpdateStatus(env.ctx, confirmed.TenantID, confirmed.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); reason(err) != domain.ReasonPODEvidenceRequired {
+			t.Fatalf("missing evidence reason=%s err=%v", reason(err), err)
+		}
+		assertFinancialUnchanged(t, env, confirmed, domain.ShipmentStatusDeliveryConfirmed)
+		closed := newFinancialService(env, podauthority.UnavailableEvidenceAuthority{})
+		if _, err := closed.UpdateStatus(env.ctx, confirmed.TenantID, confirmed.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); reason(err) != domain.ReasonPODEvidenceUnavailable {
+			t.Fatalf("unavailable authority reason=%s err=%v", reason(err), err)
+		}
+		insertA2CEvidence(t, env, pin, fx.operating, pin.execution, pin.id, pin.shipment, pin.tenant, pin.cargo, "completed", false)
+		done, err := financial.UpdateStatus(env.ctx, confirmed.TenantID, confirmed.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition)
+		if err != nil || done.Status != domain.ShipmentStatusDocumentsCompleted {
+			t.Fatalf("valid evidence err=%v", err)
+		}
+		stale := repository.NewShipmentRepository(env.pool)
+		stale.EnablePODProtectedFlow(podauthority.CommandEvidenceAuthority{})
+		if _, err := stale.UpdateStatus(env.ctx, done.TenantID, done.ID, domain.ShipmentStatusDeliveryConfirmed, domain.ShipmentStatusDocumentsCompleted, nil, nil, confirmed.Version, transition); err == nil {
+			t.Fatal("stale version duplicate was accepted")
+		}
+		if countWhere(t, env, "transport.shipment_status_history", "shipment_id=$1 AND to_status=$2", done.ID, domain.ShipmentStatusDocumentsCompleted) != 1 {
+			t.Fatal("financial confirm wrote more than one history row")
+		}
+
+		optional := reachUnloading(t, env, protected, when.Add(12*time.Hour))
+		optionalPin := actionPinOf(t, env, optional.actions[2][0])
+		setShipmentStatus(t, env, optional.ships[0], domain.ShipmentStatusDeliveryConfirmed)
+		insertPODDecision(t, env, optional, optionalPin, 1, "KNOWN", c1r1Bool(false), "", &optional.revision)
+		optionalShip := reloadShipment(t, env, optional.ships[0])
+		if _, err := financial.UpdateStatus(env.ctx, optionalShip.TenantID, optionalShip.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); err != nil {
+			t.Fatalf("optional POD financial transition err=%v", err)
+		}
+
+		legacyShip := reachUnloading(t, env, legacy, when.Add(13*time.Hour))
+		setShipmentStatus(t, env, legacyShip.ships[0], domain.ShipmentStatusDeliveryConfirmed)
+		legacySvc := service.NewShipmentService(repository.NewShipmentRepository(env.pool), repository.NewDriverRepository(env.pool), repository.NewVehicleRepository(env.pool))
+		legacyRow := reloadShipment(t, env, legacyShip.ships[0])
+		if _, err := legacySvc.UpdateStatus(env.ctx, legacyRow.TenantID, legacyRow.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); err != nil {
+			t.Fatalf("legacy financial transition err=%v", err)
+		}
+
+		multi := deliveryRoute(t, env, protected, when.Add(14*time.Hour))
+		c1r1ServiceStop(t, env, protected, multi, 2, "a2c-fin-ms-"+multi.execution.String(), when.Add(850*time.Minute))
+		first := actionPinOf(t, env, multi.actions[2][0])
+		second := actionPinOf(t, env, multi.actions[3][0])
+		setShipmentStatus(t, env, multi.ships[0], domain.ShipmentStatusDeliveryConfirmed)
+		insertPODDecision(t, env, multi, first, 1, "KNOWN", c1r1Bool(true), "POD", &multi.revision)
+		insertPODDecision(t, env, multi, second, 1, "KNOWN", c1r1Bool(true), "POD", &multi.revision)
+		insertA2CEvidence(t, env, first, multi.operating, first.execution, first.id, first.shipment, first.tenant, first.cargo, "completed", false)
+		multiShip := reloadShipment(t, env, multi.ships[0])
+		if _, err := financial.UpdateStatus(env.ctx, multiShip.TenantID, multiShip.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); reason(err) != domain.ReasonPODEvidenceRequired {
+			t.Fatalf("multistop incomplete reason=%s err=%v", reason(err), err)
+		}
+		insertA2CEvidence(t, env, second, multi.operating, second.execution, second.id, second.shipment, second.tenant, second.cargo, "completed", false)
+		if _, err := financial.UpdateStatus(env.ctx, multiShip.TenantID, multiShip.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); err != nil {
+			t.Fatalf("multistop complete err=%v", err)
+		}
+
+		cargos := reachTwoCargoUnloading(t, env, protected, when.Add(15*time.Hour))
+		cargoA := actionPinOf(t, env, cargos.actions[2][0])
+		cargoB := actionPinOf(t, env, cargos.actions[2][1])
+		setShipmentStatus(t, env, cargos.ships[1], domain.ShipmentStatusDeliveryConfirmed)
+		insertPODDecision(t, env, cargos, cargoA, 1, "KNOWN", c1r1Bool(true), "POD", &cargos.revision)
+		insertPODDecision(t, env, cargos, cargoB, 1, "KNOWN", c1r1Bool(true), "POD", &cargos.revision)
+		insertA2CEvidence(t, env, cargoA, cargos.operating, cargoA.execution, cargoA.id, cargoA.shipment, cargoA.tenant, cargoA.cargo, "completed", false)
+		cargoShip := reloadShipment(t, env, cargos.ships[1])
+		if _, err := financial.UpdateStatus(env.ctx, cargoShip.TenantID, cargoShip.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); reason(err) != domain.ReasonPODEvidenceRequired {
+			t.Fatalf("multicargo incomplete reason=%s err=%v", reason(err), err)
+		}
+		assertFinancialUnchanged(t, env, cargoShip, domain.ShipmentStatusDeliveryConfirmed)
+
+		cancelled, cancel := context.WithCancel(env.ctx)
+		cancel()
+		before := shipmentStatus(t, env, cargoShip.ID, cargoShip.TenantID)
+		if _, err := financial.UpdateStatus(cancelled, cargoShip.TenantID, cargoShip.ID, domain.UpdateShipmentStatusInput{Status: domain.ShipmentStatusDocumentsCompleted}, transition); err == nil {
+			t.Fatal("cancelled financial update succeeded")
+		}
+		if shipmentStatus(t, env, cargoShip.ID, cargoShip.TenantID) != before {
+			t.Fatal("cancelled financial update changed the shipment")
+		}
+	})
+}
+
+type a2cDocument struct {
+	tenant          uuid.UUID
+	docType         string
+	status          string
+	relatedShipment uuid.UUID
 }
 
 func insertA2CEvidence(t *testing.T, env *execEnv, pin actionPin, operating, execution, action, shipment, shipmentTenant, cargo uuid.UUID, intentStatus string, deleted bool) {
 	t.Helper()
+	insertA2CEvidenceDoc(t, env, pin, operating, execution, action, shipment, shipmentTenant, cargo, intentStatus, deleted, a2cDocument{})
+}
+
+func insertA2CEvidenceDoc(t *testing.T, env *execEnv, pin actionPin, operating, execution, action, shipment, shipmentTenant, cargo uuid.UUID, intentStatus string, deleted bool, doc a2cDocument) {
+	t.Helper()
+	if doc.tenant == uuid.Nil {
+		doc.tenant = operating
+	}
+	if doc.docType == "" {
+		doc.docType = "POD"
+	}
+	if doc.status == "" {
+		doc.status = "DRAFT"
+	}
+	if doc.relatedShipment == uuid.Nil {
+		doc.relatedShipment = shipment
+	}
 	documentID := uuid.New()
 	owner := uuid.New()
 	_, err := env.pool.Exec(env.ctx, `
 		INSERT INTO documents.documents (
-			id, tenant_id, document_number, document_type, document_status, owner_company_id
-		) VALUES ($1,$2,$3,'POD','DRAFT',$4)
-	`, documentID, operating, "a2c-"+documentID.String(), owner)
+			id, tenant_id, document_number, document_type, document_status, owner_company_id,
+			related_entity_type, related_entity_id
+		) VALUES ($1,$2,$3,$4,$5,$6,'SHIPMENT',$7)
+	`, documentID, doc.tenant, "a2c-"+documentID.String(), doc.docType, doc.status, owner, doc.relatedShipment)
 	if err != nil {
+		t.Fatal(err)
+	}
+	versionID := uuid.New()
+	if _, err := env.pool.Exec(env.ctx, `
+		INSERT INTO documents.document_versions (id, document_id, version_number)
+		VALUES ($1,$2,1)
+	`, versionID, documentID); err != nil {
+		t.Fatal(err)
+	}
+	fileID := uuid.New()
+	if _, err := env.pool.Exec(env.ctx, `
+		INSERT INTO documents.document_files (
+			id, document_id, document_version_id, file_type, storage_provider, object_key
+		) VALUES ($1,$2,$3,'POD','S3',$4)
+	`, fileID, documentID, versionID, "a2c/"+fileID.String()); err != nil {
 		t.Fatal(err)
 	}
 	if deleted {
@@ -370,10 +542,46 @@ func insertA2CEvidence(t *testing.T, env *execEnv, pin actionPin, operating, exe
 	_, err = env.pool.Exec(env.ctx, `
 		INSERT INTO documents.pod_delivery_action_evidence (
 			id, upload_intent_id, document_tenant_id, operating_tenant_id, execution_id,
-			execution_action_id, execution_stop_id, shipment_id, shipment_tenant_id, cargo_id, document_id
-		) VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10)
-	`, uuid.New(), intentID, operating, execution, action, pin.stop, shipment, shipmentTenant, cargo, documentID)
+			execution_action_id, execution_stop_id, shipment_id, shipment_tenant_id, cargo_id,
+			document_id, document_version_id, document_file_id
+		) VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+	`, uuid.New(), intentID, operating, execution, action, pin.stop, shipment, shipmentTenant, cargo, documentID, versionID, fileID)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func newFinancialService(env *execEnv, authority podauthority.EvidenceAuthority) *service.ShipmentService {
+	repo := repository.NewShipmentRepository(env.pool)
+	repo.EnablePODProtectedFlow(authority)
+	return service.NewShipmentService(repo, repository.NewDriverRepository(env.pool), repository.NewVehicleRepository(env.pool))
+}
+
+func setShipmentStatus(t *testing.T, env *execEnv, ship seededShipment, status string) {
+	t.Helper()
+	if _, err := env.pool.Exec(env.ctx, `UPDATE transport.shipments SET status = $2 WHERE id = $1 AND tenant_id = $3`, ship.shipmentID, status, ship.tenantID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reloadShipment(t *testing.T, env *execEnv, ship seededShipment) *domain.Shipment {
+	t.Helper()
+	row, err := repository.NewShipmentRepository(env.pool).GetByIDAndTenant(env.ctx, ship.shipmentID, ship.tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func assertFinancialUnchanged(t *testing.T, env *execEnv, ship *domain.Shipment, status string) {
+	t.Helper()
+	if shipmentStatus(t, env, ship.ID, ship.TenantID) != status {
+		t.Fatalf("status changed from %s", status)
+	}
+	if countWhere(t, env, "transport.shipment_status_history", "shipment_id=$1 AND to_status=$2", ship.ID, domain.ShipmentStatusDocumentsCompleted) != 0 {
+		t.Fatal("denied financial transition wrote status history")
+	}
+	if countWhere(t, env, "transport.shipment_event_outbox", "aggregate_id=$1 AND event_type LIKE '%documents_completed%'", ship.ID) != 0 {
+		t.Fatal("denied financial transition wrote an outbox row")
 	}
 }

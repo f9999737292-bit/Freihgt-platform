@@ -3,12 +3,37 @@ package podauthority
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+func TestC1A2CMigrationContract(t *testing.T) {
+	up, err := os.ReadFile("../../../../infrastructure/migrations/000108_pod_completed_delivery_evidence_authority.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(up), "\r\n", "\n")
+	if !strings.Contains(body, strings.TrimSpace(EvidenceFunctionSQL)) {
+		t.Fatal("000108 function body drifted")
+	}
+	if !strings.Contains(body, strings.TrimSpace(EvidenceFunctionPrivilegeSQL)) {
+		t.Fatal("000108 privilege statements drifted")
+	}
+	if strings.Contains(strings.ToUpper(body), "GRANT SELECT") || strings.Contains(strings.ToLower(body), "current_setting(") {
+		t.Fatal("000108 grants table SELECT or trusts a GUC")
+	}
+	down, err := os.ReadFile("../../../../infrastructure/migrations/000108_pod_completed_delivery_evidence_authority.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(down), "DROP FUNCTION IF EXISTS transport.pod_completed_delivery_evidence_exists") {
+		t.Fatal("000108 down does not drop the function")
+	}
+}
 
 func TestC1A2CCommandEvidenceReader(t *testing.T) {
 	if strings.Contains(strings.ToLower(CommandEvidenceQuery), "http") || strings.Contains(CommandEvidenceQuery, "documents.") {
