@@ -10,7 +10,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +25,42 @@ import (
 const (
 	executionMigrationCeiling = 92
 	ownedDBPrefix             = "freight_ct_exec_"
+
+	// Network isolation contract (documented for operators):
+	// Loopback alone does not prove the PostgreSQL instance belongs to the test run.
+	// Supported external mode requires an explicitly dedicated disposable test instance
+	// (GitHub Actions postgres service container or equivalent isolated local test DB)
+	// that is not shared with staging/production workloads.
+)
+
+var (
+	allowedTestHosts = map[string]struct{}{
+		"localhost": {},
+		"127.0.0.1": {},
+		"::1":       {},
+	}
+	allowedAdminDBNames = map[string]struct{}{
+		"postgres":     {},
+		"freight_test": {},
+	}
+	allowedTestUsers = map[string]struct{}{
+		"rfx_test": {},
+		"freight":  {},
+		"postgres": {},
+	}
+	allowedConnKeywords = map[string]struct{}{
+		"host":            {},
+		"port":            {},
+		"dbname":          {},
+		"database":        {},
+		"user":            {},
+		"password":        {},
+		"sslmode":         {},
+		"connect_timeout": {},
+	}
+
+	urlPasswordPattern = regexp.MustCompile(`(?i)(postgres(?:ql)?://[^:/?#\s]+:)([^@/\s]+)(@)`)
+	kvPasswordPattern  = regexp.MustCompile(`(?i)((?:^|[;\s])password=)([^\s;]+)`)
 )
 
 // startExecutionPostgres opens an isolated PostgreSQL pool for executiontracking
@@ -46,14 +84,17 @@ func openExecutionPostgres(t *testing.T) (*pgxpool.Pool, error) {
 	t.Cleanup(cancel)
 
 	adminURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
-	requireExternal := requireTestDatabaseEnabled()
+	requireExternal, err := requireTestDatabaseMode()
+	if err != nil {
+		return nil, err
+	}
 
 	if requireExternal && adminURL == "" {
 		return nil, fmt.Errorf("TEST_DATABASE_URL is required when REQUIRE_TEST_DATABASE=1 (embedded PostgreSQL download is disabled in required mode)")
 	}
 
 	if adminURL != "" {
-		if err := validateSafeTestDatabaseURL(adminURL); err != nil {
+		if _, err := parseAndValidateTestDatabaseURL(adminURL); err != nil {
 			return nil, err
 		}
 		pool, err := openExternalExecutionPostgres(ctx, t, adminURL)
@@ -67,30 +108,51 @@ func openExecutionPostgres(t *testing.T) (*pgxpool.Pool, error) {
 	return openEmbeddedExecutionPostgres(ctx, t)
 }
 
-func requireTestDatabaseEnabled() bool {
+func requireTestDatabaseMode() (required bool, err error) {
 	v := strings.TrimSpace(os.Getenv("REQUIRE_TEST_DATABASE"))
-	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+	if v == "" {
+		return false, nil
+	}
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true, nil
+	case "0", "false", "no", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("invalid REQUIRE_TEST_DATABASE=%q (allowed: unset|0|1|true|false|yes|no|on|off); refusing to silently disable required external mode", v)
+	}
+}
+
+func requireTestDatabaseEnabled() bool {
+	required, err := requireTestDatabaseMode()
+	return err == nil && required
 }
 
 func openExternalExecutionPostgres(ctx context.Context, t *testing.T, adminURL string) (*pgxpool.Pool, error) {
 	t.Helper()
-	dbName, testURL, cleanup, err := createOwnedTempDatabase(ctx, adminURL)
+	handle, testURL, err := createOwnedTempDatabase(ctx, t, adminURL)
 	if err != nil {
 		return nil, fmt.Errorf("create owned test database: %w", err)
 	}
-	t.Cleanup(func() { cleanup(context.Background()) })
+	t.Cleanup(func() { handle.Cleanup(context.Background()) })
+
+	if _, err := parseAndValidateDisposableDatabaseURL(testURL, handle.name); err != nil {
+		handle.Cleanup(context.Background())
+		return nil, fmt.Errorf("disposable database target unsafe: %w", err)
+	}
 
 	pool, err := pgxpool.New(ctx, testURL)
 	if err != nil {
-		cleanup(context.Background())
-		return nil, fmt.Errorf("connect owned test database %s: %w", dbName, redactErr(err))
+		handle.Cleanup(context.Background())
+		return nil, fmt.Errorf("connect owned test database %s: %w", handle.name, redactErr(err))
 	}
 	t.Cleanup(pool.Close)
 
 	if err := applyMigrationsThrough(ctx, pool, executionMigrationCeiling); err != nil {
-		return nil, fmt.Errorf("apply migrations through %d on %s: %w", executionMigrationCeiling, dbName, redactErr(err))
+		// Owned cleanup remains registered via t.Cleanup; report migration failure without hiding it.
+		return nil, fmt.Errorf("apply migrations through %d on %s: %w", executionMigrationCeiling, handle.name, redactErr(err))
 	}
-	t.Logf("executiontracking using owned external database=%s (no embedded download)", dbName)
+	t.Logf("executiontracking using owned external database=%s (no embedded download)", handle.name)
 	return pool, nil
 }
 
@@ -112,6 +174,9 @@ func openEmbeddedExecutionPostgres(ctx context.Context, t *testing.T) (*pgxpool.
 	t.Cleanup(func() { _ = pg.Stop() })
 
 	dsn := fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/freight_ct_test?sslmode=disable", port)
+	if _, err := parseAndValidateTestDatabaseURL(dsn); err != nil {
+		return nil, fmt.Errorf("embedded DSN failed safety validation: %w", err)
+	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("connect embedded postgres: %w", redactErr(err))
@@ -124,140 +189,319 @@ func openEmbeddedExecutionPostgres(ctx context.Context, t *testing.T) (*pgxpool.
 	return pool, nil
 }
 
-func validateSafeTestDatabaseURL(raw string) error {
-	if strings.Contains(raw, "://") {
-		u, err := url.Parse(raw)
+func parseAndValidateTestDatabaseURL(raw string) (*pgxpool.Config, error) {
+	if err := rejectUnsupportedConnStringShape(raw); err != nil {
+		return nil, err
+	}
+	cfg, err := pgxpool.ParseConfig(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse TEST_DATABASE_URL: %w", err)
+	}
+	if err := validateEffectiveDriverConfig(cfg, false, ""); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func parseAndValidateDisposableDatabaseURL(raw, expectedDB string) (*pgxpool.Config, error) {
+	if err := rejectUnsupportedConnStringShape(raw); err != nil {
+		return nil, err
+	}
+	cfg, err := pgxpool.ParseConfig(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse disposable database URL: %w", err)
+	}
+	if err := validateEffectiveDriverConfig(cfg, true, expectedDB); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func rejectUnsupportedConnStringShape(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: empty")
+	}
+	if strings.HasPrefix(trimmed, "postgres://") || strings.HasPrefix(trimmed, "postgresql://") {
+		u, err := url.Parse(trimmed)
 		if err != nil {
 			return fmt.Errorf("parse TEST_DATABASE_URL: %w", err)
 		}
 		if u.Scheme != "postgres" && u.Scheme != "postgresql" {
 			return fmt.Errorf("unsafe TEST_DATABASE_URL: unsupported scheme %q", u.Scheme)
 		}
-		host := strings.ToLower(u.Hostname())
-		if host == "" {
-			return fmt.Errorf("unsafe TEST_DATABASE_URL: empty host")
+		if u.Host == "" || u.Hostname() == "" {
+			return fmt.Errorf("unsafe TEST_DATABASE_URL: URL authority host is required (unix sockets and hostless URLs are rejected)")
 		}
-		if !isLoopbackHost(host) {
-			return fmt.Errorf("unsafe TEST_DATABASE_URL: host %q rejected (only loopback test hosts are allowed)", host)
+		if strings.Contains(u.Hostname(), ",") {
+			return fmt.Errorf("unsafe TEST_DATABASE_URL: multiple hosts are rejected")
 		}
-		if looksLikeForbiddenEnvironment(host, u.Path) {
-			return fmt.Errorf("unsafe TEST_DATABASE_URL: target rejected as non-test environment")
+		if !isAllowedTestHost(u.Hostname()) {
+			return fmt.Errorf("unsafe TEST_DATABASE_URL: host %q rejected (only dedicated loopback test hosts are allowed)", u.Hostname())
 		}
-		user := ""
-		if u.User != nil {
-			user = strings.ToLower(u.User.Username())
+		q := u.Query()
+		for key := range q {
+			lk := strings.ToLower(key)
+			if _, ok := allowedConnKeywords[lk]; !ok {
+				return fmt.Errorf("unsafe TEST_DATABASE_URL: unsupported or ambiguous query parameter %q rejected", key)
+			}
+			if lk == "host" || lk == "hostaddr" || lk == "dbname" || lk == "database" || lk == "port" || lk == "user" {
+				// Query overrides that can rewrite authority/path identity are rejected.
+				return fmt.Errorf("unsafe TEST_DATABASE_URL: query parameter %q must not override connection identity", key)
+			}
 		}
-		if looksLikeProductionCredential(user) {
-			return fmt.Errorf("unsafe TEST_DATABASE_URL: production-like credentials rejected")
+		ssl := strings.ToLower(q.Get("sslmode"))
+		if ssl != "disable" {
+			return fmt.Errorf("unsafe TEST_DATABASE_URL: sslmode=disable is required (got %q)", ssl)
 		}
 		return nil
 	}
 
-	cfg, err := pgxpool.ParseConfig(raw)
+	// Keyword/value form.
+	settings, err := parseKeywordPairs(trimmed)
 	if err != nil {
-		return fmt.Errorf("parse TEST_DATABASE_URL: %w", err)
+		return err
 	}
-	host := strings.ToLower(cfg.ConnConfig.Host)
-	if !isLoopbackHost(host) {
-		return fmt.Errorf("unsafe TEST_DATABASE_URL: host %q rejected (only loopback test hosts are allowed)", host)
+	for key := range settings {
+		if _, ok := allowedConnKeywords[key]; !ok {
+			return fmt.Errorf("unsafe TEST_DATABASE_URL: unsupported or ambiguous keyword %q rejected", key)
+		}
 	}
-	if looksLikeForbiddenEnvironment(host, cfg.ConnConfig.Database) {
-		return fmt.Errorf("unsafe TEST_DATABASE_URL: target rejected as non-test environment")
+	if settings["host"] == "" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: host keyword is required (refusing environment/service defaults)")
 	}
-	if looksLikeProductionCredential(strings.ToLower(cfg.ConnConfig.User)) {
-		return fmt.Errorf("unsafe TEST_DATABASE_URL: production-like credentials rejected")
+	if strings.Contains(settings["host"], ",") {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: multiple hosts are rejected")
+	}
+	if !isAllowedTestHost(settings["host"]) {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: host %q rejected (only dedicated loopback test hosts are allowed)", settings["host"])
+	}
+	if _, hasService := settings["service"]; hasService {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: service keyword rejected")
+	}
+	ssl := strings.ToLower(settings["sslmode"])
+	if ssl != "disable" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: sslmode=disable is required")
+	}
+	if settings["dbname"] == "" && settings["database"] == "" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: dbname/database keyword is required")
+	}
+	if settings["user"] == "" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: user keyword is required")
 	}
 	return nil
 }
 
-func isLoopbackHost(host string) bool {
-	switch host {
-	case "localhost", "127.0.0.1", "::1":
-		return true
-	default:
-		ip := net.ParseIP(host)
-		return ip != nil && ip.IsLoopback()
+func parseKeywordPairs(raw string) (map[string]string, error) {
+	out := map[string]string{}
+	// Minimal parser aligned with libpq keyword/value: space-separated key=value.
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("unsafe TEST_DATABASE_URL: empty keyword/value connection string")
 	}
+	for _, field := range fields {
+		parts := strings.SplitN(field, "=", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("unsafe TEST_DATABASE_URL: invalid keyword/value token %q", field)
+		}
+		key := strings.ToLower(strings.TrimSpace(parts[0]))
+		val := strings.TrimSpace(parts[1])
+		if key == "" {
+			return nil, fmt.Errorf("unsafe TEST_DATABASE_URL: empty keyword")
+		}
+		out[key] = val
+	}
+	return out, nil
 }
 
-func looksLikeForbiddenEnvironment(host, dbOrPath string) bool {
-	combined := strings.ToLower(host + " " + dbOrPath)
-	for _, needle := range []string{
-		"staging", "production", "prod-", "-prod", "selectel",
-		"amazonaws", "rds.amazonaws", "azure", "cloudsql",
-	} {
-		if strings.Contains(combined, needle) {
-			return true
+func validateEffectiveDriverConfig(cfg *pgxpool.Config, disposable bool, expectedDB string) error {
+	if cfg == nil || cfg.ConnConfig == nil {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: missing driver config")
+	}
+	cc := cfg.ConnConfig
+	host := strings.TrimSpace(cc.Host)
+	if host == "" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: effective host is empty (unix sockets unsupported)")
+	}
+	if strings.HasPrefix(host, "/") || strings.HasPrefix(host, "@") {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: unix socket target %q rejected", host)
+	}
+	if _, err := net.ResolveTCPAddr("tcp", net.JoinHostPort(normalizeHostForJoin(host), fmt.Sprintf("%d", cc.Port))); err != nil && !isLoopbackHost(host) {
+		// ResolveTCPAddr may fail for ::1 formatting; loopback allowlist still applies below.
+		_ = err
+	}
+	if !isAllowedTestHost(host) {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: effective host %q rejected (only dedicated loopback test hosts are allowed)", host)
+	}
+	if cc.Port == 0 {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: effective port is required")
+	}
+	user := strings.ToLower(strings.TrimSpace(cc.User))
+	if _, ok := allowedTestUsers[user]; !ok {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: effective username %q rejected (test user allowlist only)", cc.User)
+	}
+	db := strings.TrimSpace(cc.Database)
+	if db == "" {
+		return fmt.Errorf("unsafe TEST_DATABASE_URL: effective database is required")
+	}
+	if disposable {
+		if expectedDB == "" || db != expectedDB {
+			return fmt.Errorf("unsafe disposable database: effective database %q does not match owned name %q", db, expectedDB)
+		}
+		if !strings.HasPrefix(db, ownedDBPrefix) {
+			return fmt.Errorf("unsafe disposable database: name %q missing ownership prefix", db)
+		}
+	} else {
+		if _, ok := allowedAdminDBNames[db]; !ok {
+			return fmt.Errorf("unsafe TEST_DATABASE_URL: effective admin/bootstrap database %q rejected (allowlist: postgres, freight_test)", db)
 		}
 	}
-	db := strings.Trim(strings.ToLower(dbOrPath), "/")
-	if idx := strings.LastIndex(db, "/"); idx >= 0 {
-		db = db[idx+1:]
+	if len(cc.Fallbacks) > 0 {
+		for i, fb := range cc.Fallbacks {
+			if fb == nil {
+				return fmt.Errorf("unsafe TEST_DATABASE_URL: nil fallback config")
+			}
+			if fb.Host != host || fb.Port != cc.Port {
+				return fmt.Errorf("unsafe TEST_DATABASE_URL: fallback[%d] target %q:%d differs from primary %q:%d", i, fb.Host, fb.Port, host, cc.Port)
+			}
+			if !isAllowedTestHost(fb.Host) {
+				return fmt.Errorf("unsafe TEST_DATABASE_URL: fallback[%d] host %q rejected", i, fb.Host)
+			}
+		}
 	}
-	switch db {
-	case "freight_platform", "bintrans_prod", "production", "staging":
-		return true
-	default:
-		return false
-	}
+	return nil
 }
 
-func looksLikeProductionCredential(user string) bool {
-	switch user {
-	case "postgres_prod", "freight_prod", "bintrans_prod", "root", "admin":
-		return true
-	default:
-		return false
+func normalizeHostForJoin(host string) string {
+	if host == "::1" {
+		return "[::1]"
 	}
+	return host
 }
 
-func createOwnedTempDatabase(ctx context.Context, adminURL string) (dbName string, testURL string, cleanup func(context.Context), err error) {
-	cfg, err := pgxpool.ParseConfig(adminURL)
+func isAllowedTestHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if _, ok := allowedTestHosts[h]; ok {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackHost(host string) bool {
+	return isAllowedTestHost(host)
+}
+
+type cleanupReporter interface {
+	Errorf(format string, args ...any)
+}
+
+// ownedDatabase tracks CREATE success before authorizing DROP of that exact name.
+type ownedDatabase struct {
+	reporter            cleanupReporter
+	name                string
+	adminCfg            *pgxpool.Config
+	createdSuccessfully bool
+	cleanupStarted      bool
+	mu                  sync.Mutex
+}
+
+func (o *ownedDatabase) Cleanup(ctx context.Context) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.createdSuccessfully {
+		// CREATE was not confirmed for this helper; never DROP by name/prefix alone.
+		return
+	}
+	if o.cleanupStarted {
+		// Repeated cleanup is a no-op after the first attempt is recorded.
+		return
+	}
+	o.cleanupStarted = true
+
+	cadmin, err := pgxpool.NewWithConfig(ctx, o.adminCfg)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("parse TEST_DATABASE_URL: %w", err)
+		o.reportCleanupErr(fmt.Errorf("admin reconnect for DROP DATABASE %s failed: %w", o.name, redactErr(err)))
+		return
+	}
+	defer cadmin.Close()
+
+	_, err = cadmin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{o.name}.Sanitize()+" WITH (FORCE)")
+	if err != nil {
+		o.reportCleanupErr(fmt.Errorf("DROP DATABASE %s failed: %w", o.name, redactErr(err)))
+		return
+	}
+}
+
+func (o *ownedDatabase) reportCleanupErr(err error) {
+	if o.reporter == nil {
+		return
+	}
+	o.reporter.Errorf("owned database cleanup error: %s", formatErrorWithoutSecrets(err))
+}
+
+func createOwnedTempDatabase(ctx context.Context, t *testing.T, adminURL string) (*ownedDatabase, string, error) {
+	t.Helper()
+	return createOwnedTempDatabaseNamed(ctx, t, adminURL, ownedDBPrefix+strings.ReplaceAll(uuid.NewString(), "-", "")[:16])
+}
+
+func createOwnedTempDatabaseNamed(ctx context.Context, reporter cleanupReporter, adminURL, dbName string) (*ownedDatabase, string, error) {
+	if !strings.HasPrefix(dbName, ownedDBPrefix) {
+		return nil, "", fmt.Errorf("refusing to create database without ownership prefix")
 	}
 
-	dbName = ownedDBPrefix + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	cfg, err := parseAndValidateTestDatabaseURL(adminURL)
+	if err != nil {
+		return nil, "", err
+	}
+
 	adminCfg := cfg.Copy()
 	adminCfg.ConnConfig.Database = "postgres"
+	if err := validateEffectiveDriverConfig(adminCfg, false, ""); err != nil {
+		return nil, "", fmt.Errorf("admin connection target unsafe: %w", err)
+	}
+
+	handle := &ownedDatabase{
+		reporter: reporter,
+		name:     dbName,
+		adminCfg: adminCfg,
+	}
 
 	adminPool, err := pgxpool.NewWithConfig(ctx, adminCfg)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("connect admin database: %w", redactErr(err))
+		return handle, "", fmt.Errorf("connect admin database: %w", redactErr(err))
 	}
 	defer adminPool.Close()
 
 	if _, err := adminPool.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{dbName}.Sanitize()); err != nil {
-		return "", "", nil, fmt.Errorf("create database %s: %w", dbName, redactErr(err))
+		// CREATE not confirmed — cleanup must not DROP.
+		return handle, "", fmt.Errorf("create database %s: %w", dbName, redactErr(err))
 	}
+	handle.createdSuccessfully = true
 
 	testCfg := cfg.Copy()
 	testCfg.ConnConfig.Database = dbName
-	testURL = buildRedactedSafeDSN(testCfg)
-
-	cleanup = func(cctx context.Context) {
-		cadmin, cerr := pgxpool.NewWithConfig(cctx, adminCfg)
-		if cerr != nil {
-			return
-		}
-		defer cadmin.Close()
-		// Cleanup is limited to the disposable database created by this run.
-		_, _ = cadmin.Exec(cctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)")
+	testURL := buildSafeDSN(testCfg)
+	if _, err := parseAndValidateDisposableDatabaseURL(testURL, dbName); err != nil {
+		handle.Cleanup(ctx)
+		return handle, "", err
 	}
-	return dbName, testURL, cleanup, nil
+	return handle, testURL, nil
 }
 
-func buildRedactedSafeDSN(cfg *pgxpool.Config) string {
+func buildSafeDSN(cfg *pgxpool.Config) string {
 	user := url.QueryEscape(cfg.ConnConfig.User)
 	pass := url.QueryEscape(cfg.ConnConfig.Password)
 	host := cfg.ConnConfig.Host
+	if host == "::1" {
+		host = "[::1]"
+	}
 	port := cfg.ConnConfig.Port
 	db := cfg.ConnConfig.Database
-	ssl := "disable"
-	if cfg.ConnConfig.TLSConfig != nil {
-		ssl = "require"
-	}
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s", user, pass, host, port, db, ssl)
+	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", user, pass, host, port, db)
 }
 
 func redactErr(err error) error {
@@ -274,17 +518,8 @@ func redactErr(err error) error {
 
 func redactSecrets(msg string) string {
 	out := msg
-	// Strip password segments from postgres URLs that may appear in driver errors.
-	if strings.Contains(out, "://") {
-		if u, err := url.Parse(out); err == nil && u.User != nil {
-			if _, has := u.User.Password(); has {
-				u.User = url.UserPassword(u.User.Username(), "***")
-				out = u.String()
-			}
-		}
-	}
-	out = strings.ReplaceAll(out, "rfx_test:rfx_test", "rfx_test:***")
-	out = strings.ReplaceAll(out, "freight:freight", "freight:***")
+	out = urlPasswordPattern.ReplaceAllString(out, `${1}***${3}`)
+	out = kvPasswordPattern.ReplaceAllString(out, `${1}***`)
 	return out
 }
 

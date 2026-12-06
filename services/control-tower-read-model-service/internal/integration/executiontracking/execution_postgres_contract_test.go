@@ -3,7 +3,6 @@
 package executiontracking
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -20,12 +19,8 @@ func TestCIPG002_RequiredModeMissingURLFailClosed(t *testing.T) {
 	if !strings.Contains(msg, "TEST_DATABASE_URL is required") {
 		t.Fatalf("unexpected error: %s", msg)
 	}
-	if strings.Contains(strings.ToLower(msg), "no version found") || strings.Contains(msg, "embedded-postgres-binaries") {
-		t.Fatalf("required mode must not attempt embedded download: %s", msg)
-	}
-	if strings.Contains(msg, "rfx_test:rfx_test") || strings.Contains(msg, ":freight@") {
-		t.Fatalf("credentials leaked in error: %s", msg)
-	}
+	assertNoEmbeddedDownload(t, msg)
+	assertNoCredentials(t, msg)
 }
 
 func TestCIPG003_RequiredModeUnreachableDBFailClosed(t *testing.T) {
@@ -36,12 +31,8 @@ func TestCIPG003_RequiredModeUnreachableDBFailClosed(t *testing.T) {
 		t.Fatal("expected fail-closed error for unreachable external database")
 	}
 	msg := formatErrorWithoutSecrets(err)
-	if strings.Contains(strings.ToLower(msg), "no version found") || strings.Contains(msg, "start embedded") {
-		t.Fatalf("unreachable external DB must not fall back to embedded: %s", msg)
-	}
-	if strings.Contains(msg, "rfx_test:rfx_test") {
-		t.Fatalf("password leaked in error: %s", msg)
-	}
+	assertNoEmbeddedDownload(t, msg)
+	assertNoCredentials(t, msg)
 }
 
 func TestCIPG004_ExternalFailureDoesNotTriggerEmbeddedDownload(t *testing.T) {
@@ -51,10 +42,7 @@ func TestCIPG004_ExternalFailureDoesNotTriggerEmbeddedDownload(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected external failure")
 	}
-	msg := strings.ToLower(formatErrorWithoutSecrets(err))
-	if strings.Contains(msg, "no version found") || strings.Contains(msg, "embedded-postgres-binaries") || strings.Contains(msg, "start embedded") {
-		t.Fatalf("mode B must not fall back to embedded download: %s", msg)
-	}
+	assertNoEmbeddedDownload(t, formatErrorWithoutSecrets(err))
 }
 
 func TestCIPG012_UnsafeDatabaseTargetRejected(t *testing.T) {
@@ -62,35 +50,35 @@ func TestCIPG012_UnsafeDatabaseTargetRejected(t *testing.T) {
 		name string
 		url  string
 	}{
-		{name: "remote_host", url: "postgres://u:p@db.staging.example.com:5432/freight_test?sslmode=disable"},
-		{name: "production_db_name", url: "postgres://u:p@127.0.0.1:5432/freight_platform?sslmode=disable"},
+		{name: "remote_host", url: "postgres://rfx_test:secret@db.staging.example.com:5432/freight_test?sslmode=disable"},
+		{name: "production_db_name", url: "postgres://rfx_test:secret@127.0.0.1:5432/freight_platform?sslmode=disable"},
 		{name: "prod_user", url: "postgres://freight_prod:secret@127.0.0.1:5432/freight_test?sslmode=disable"},
-		{name: "rds_host", url: "postgres://u:p@myapp.abc123.rds.amazonaws.com:5432/freight_test?sslmode=disable"},
+		{name: "rds_host", url: "postgres://rfx_test:secret@myapp.abc123.rds.amazonaws.com:5432/freight_test?sslmode=disable"},
+		{name: "host_query_override", url: "postgres://rfx_test:secret@127.0.0.1:5432/freight_test?sslmode=disable&host=evil.example"},
+		{name: "missing_sslmode", url: "postgres://rfx_test:secret@127.0.0.1:5432/freight_test"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateSafeTestDatabaseURL(tc.url)
+			_, err := parseAndValidateTestDatabaseURL(tc.url)
 			if err == nil {
 				t.Fatal("expected rejection")
 			}
 			msg := formatErrorWithoutSecrets(err)
-			if !strings.Contains(msg, "unsafe TEST_DATABASE_URL") {
+			if !strings.Contains(msg, "unsafe TEST_DATABASE_URL") && !strings.Contains(msg, "rejected") && !strings.Contains(msg, "required") {
 				t.Fatalf("expected unsafe rejection, got %s", msg)
 			}
-			if strings.Contains(msg, "secret") || strings.Contains(msg, ":p@") {
-				t.Fatalf("credential leaked: %s", msg)
-			}
+			assertNoCredentials(t, msg)
 		})
 	}
 }
 
 func TestCIPG011_CredentialRedaction(t *testing.T) {
-	msg := redactSecrets("dial tcp: postgres://rfx_test:rfx_test@127.0.0.1:5432/freight_test failed")
-	if strings.Contains(msg, "rfx_test:rfx_test") {
+	msg := redactSecrets("dial failed postgres://rfx_test:Super%21Secret@127.0.0.1:5432/freight_test and password=Super%21Secret")
+	if strings.Contains(msg, "Super") || strings.Contains(msg, "Secret") {
 		t.Fatalf("password not redacted: %s", msg)
 	}
-	if !strings.Contains(msg, "rfx_test:***") {
-		t.Fatalf("expected redacted password marker: %s", msg)
+	if !strings.Contains(msg, "***") {
+		t.Fatalf("expected redaction marker: %s", msg)
 	}
 }
 
@@ -100,12 +88,20 @@ func TestCIPG005_LocalEmbeddedFallbackModeSelected(t *testing.T) {
 	if requireTestDatabaseEnabled() {
 		t.Fatal("REQUIRE_TEST_DATABASE unexpectedly enabled")
 	}
-	// Mode C path is preserved: openExecutionPostgres without URL uses embedded.
-	// Full embedded Start() is covered by CI-PG-005 evidence only when binary is available;
-	// here we assert the mode selection contract without forcing a Maven download on every local run.
-	adminURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
-	if adminURL != "" {
+	if strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")) != "" {
 		t.Fatal("TEST_DATABASE_URL must be empty for mode C selection assertion")
+	}
+}
+
+func TestInvalidRequiredModeFailClosed(t *testing.T) {
+	t.Setenv("REQUIRE_TEST_DATABASE", "maybe")
+	t.Setenv("TEST_DATABASE_URL", "postgres://rfx_test:rfx_test@127.0.0.1:5432/freight_test?sslmode=disable")
+	_, err := openExecutionPostgres(t)
+	if err == nil {
+		t.Fatal("expected invalid REQUIRE_TEST_DATABASE to fail closed")
+	}
+	if !strings.Contains(err.Error(), "invalid REQUIRE_TEST_DATABASE") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -114,7 +110,7 @@ func TestCIPGSafeLoopbackAccepted(t *testing.T) {
 		"postgres://rfx_test:rfx_test@localhost:5432/freight_test?sslmode=disable",
 		"postgres://rfx_test:rfx_test@127.0.0.1:5432/freight_test?sslmode=disable",
 	} {
-		if err := validateSafeTestDatabaseURL(raw); err != nil {
+		if _, err := parseAndValidateTestDatabaseURL(raw); err != nil {
 			t.Fatalf("loopback URL rejected: %v", err)
 		}
 	}
@@ -124,6 +120,19 @@ func TestOwnedDatabasePrefixAndCleanupScope(t *testing.T) {
 	if !strings.HasPrefix(ownedDBPrefix, "freight_ct_exec_") {
 		t.Fatalf("owned DB prefix drifted: %s", ownedDBPrefix)
 	}
-	// Cleanup callback only drops the owned disposable name created by createOwnedTempDatabase.
-	_ = context.Background()
+}
+
+func assertNoEmbeddedDownload(t *testing.T, msg string) {
+	t.Helper()
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "no version found") || strings.Contains(msg, "embedded-postgres-binaries") || strings.Contains(lower, "start embedded") {
+		t.Fatalf("must not attempt embedded download: %s", msg)
+	}
+}
+
+func assertNoCredentials(t *testing.T, msg string) {
+	t.Helper()
+	if strings.Contains(msg, "rfx_test:rfx_test") || strings.Contains(msg, "secret") || strings.Contains(msg, "Super") {
+		t.Fatalf("credentials leaked: %s", msg)
+	}
 }

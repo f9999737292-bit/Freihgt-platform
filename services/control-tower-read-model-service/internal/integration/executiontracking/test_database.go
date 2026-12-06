@@ -46,25 +46,25 @@ func setupCTEnv(t *testing.T) *ctEnv {
 		}
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	if err := validateSafeTestDatabaseURL(adminURL); err != nil {
+	if _, err := parseAndValidateTestDatabaseURL(adminURL); err != nil {
 		t.Fatal(err)
 	}
 
-	dbName, testURL, cleanup, err := createOwnedTempDatabase(ctx, adminURL)
+	handle, testURL, err := createOwnedTempDatabase(ctx, t, adminURL)
 	if err != nil {
 		t.Fatalf("create owned test database: %v", err)
 	}
-	t.Cleanup(func() { cleanup(context.Background()) })
+	t.Cleanup(func() { handle.Cleanup(context.Background()) })
 
 	pool, err := pgxpool.New(ctx, testURL)
 	if err != nil {
-		t.Fatalf("connect owned test database %s: %v", dbName, err)
+		t.Fatalf("connect owned test database %s: %v", handle.name, err)
 	}
 	t.Cleanup(pool.Close)
 	if err := applyCTMigrations(ctx, pool); err != nil {
-		t.Fatalf("migrations on %s: %v", dbName, err)
+		t.Fatalf("migrations on %s: %v", handle.name, err)
 	}
-	t.Logf("executiontracking setupCTEnv owned database=%s", dbName)
+	t.Logf("executiontracking setupCTEnv owned database=%s", handle.name)
 	return &ctEnv{pool: pool, repo: repository.NewProjectionRepository(pool)}
 }
 
