@@ -154,6 +154,9 @@ func (s *DocumentService) AddFile(ctx context.Context, id uuid.UUID, in domain.C
 	if err := guardDocumentCompany(ctx, writeauthority.OpDocumentFileUpload, id, in.TenantID, doc.OwnerCompanyID); err != nil {
 		return nil, err
 	}
+	if err := guardProtectedOwnership(ctx, writeauthority.OpDocumentFileUpload, doc.DocumentStatus, false); err != nil {
+		return nil, err
+	}
 	if err := verifyStoredObject(ctx, s.objects, in.ObjectKey, in.ChecksumSHA256, in.FileSizeBytes); err != nil {
 		return nil, err
 	}
