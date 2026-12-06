@@ -165,7 +165,16 @@ func rejectProtectedDocumentState(ctx context.Context, tx pgx.Tx, operation stri
 	if owner != companyID {
 		return apperrors.Forbidden("document write subject is not authorized")
 	}
-	if !domain.AllowOwnershipState(operation, status, false) {
+	hasVersion := false
+	if writeauthority.Operation(operation) == writeauthority.OpDocumentReadyForSigning {
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM documents.document_versions WHERE document_id = $1
+			)`, documentID).Scan(&hasVersion); err != nil {
+			return mapDBError(err)
+		}
+	}
+	if !domain.AllowOwnershipState(operation, status, hasVersion) {
 		return apperrors.Conflict("document status does not allow this operation", map[string]any{"document_status": status})
 	}
 	if versionID == nil {
@@ -296,6 +305,9 @@ func (r *DocumentRepository) updateStatusWithGrant(ctx context.Context, id, tena
 	}
 	if replay {
 		return loadDocumentTx(ctx, tx, id.String(), tenantID.String())
+	}
+	if err := rejectProtectedDocumentState(ctx, tx, string(verified.Claims.Operation), id, verified.Claims.TenantID, verified.Claims.CompanyID, nil); err != nil {
+		return nil, err
 	}
 	const query = `
 		UPDATE documents.documents

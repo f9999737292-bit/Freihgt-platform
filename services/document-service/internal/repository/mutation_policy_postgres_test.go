@@ -167,6 +167,120 @@ func TestMutationPolicyPostgresR1(t *testing.T) {
 			t.Fatalf("legacy files=%d", files)
 		}
 	})
+
+	t.Run("R2-cancel-concurrent", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		holdStatusMutation(t, ctx, admin, repo, doc, tenant, company, writeauthority.OpDocumentCancel, domain.DocumentStatusCancelled, domain.DocumentStatusSigned)
+	})
+	t.Run("R2-archive-concurrent", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusSigned)
+		holdStatusMutation(t, ctx, admin, repo, doc, tenant, company, writeauthority.OpDocumentArchive, domain.DocumentStatusArchived, domain.DocumentStatusDraft)
+	})
+	t.Run("R2-ready-concurrent", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		holdStatusMutation(t, ctx, admin, repo, doc, tenant, company, writeauthority.OpDocumentReadyForSigning, domain.DocumentStatusReadyForSigning, domain.DocumentStatusCancelled)
+	})
+	t.Run("R2-cancel-invalid", func(t *testing.T) {
+		assertStatusDenied(t, ctx, admin, repo, domain.DocumentStatusSigned, writeauthority.OpDocumentCancel, domain.DocumentStatusCancelled, domain.DocumentStatusSigned)
+	})
+	t.Run("R2-archive-invalid", func(t *testing.T) {
+		assertStatusDenied(t, ctx, admin, repo, domain.DocumentStatusDraft, writeauthority.OpDocumentArchive, domain.DocumentStatusArchived, domain.DocumentStatusDraft)
+	})
+	t.Run("R2-ready-invalid", func(t *testing.T) {
+		assertStatusDenied(t, ctx, admin, repo, domain.DocumentStatusRejected, writeauthority.OpDocumentReadyForSigning, domain.DocumentStatusReadyForSigning, domain.DocumentStatusRejected)
+	})
+	t.Run("R2-ready-without-version", func(t *testing.T) {
+		doc, versionID, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		if _, err := admin.Exec(ctx, `DELETE FROM documents.document_versions WHERE id = $1`, versionID); err != nil {
+			t.Fatal(err)
+		}
+		err := statusGrant(t, ctx, admin, repo, doc, tenant, company, writeauthority.OpDocumentReadyForSigning, domain.DocumentStatusReadyForSigning)
+		expectPolicyCode(t, err, apperrors.CodeConflict)
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusDraft {
+			t.Fatal("ready without a version changed the document")
+		}
+		assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 0)
+	})
+	t.Run("R2-cancel-rollback", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusSigned)
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		err := statusGrant(t, ctx, admin, repo, doc, tenant, company, writeauthority.OpDocumentCancel, domain.DocumentStatusCancelled)
+		expectPolicyCode(t, err, apperrors.CodeConflict)
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusSigned || policyDocumentVersion(t, ctx, admin, doc) != before {
+			t.Fatal("rejected cancel was not rolled back")
+		}
+		assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 0)
+	})
+	t.Run("R2-cross-tenant", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		foreign := uuid.New()
+		grantCtx := policyGrantContext(ctx, foreign, company, doc, writeauthority.OpDocumentCancel, nil)
+		_, err := repo.updateStatusWithGrant(grantCtx, doc, foreign, domain.DocumentStatusCancelled, policyDocumentVersion(t, ctx, admin, doc))
+		expectPolicyCode(t, err, apperrors.CodeNotFound)
+		spoof := policyGrantContext(ctx, tenant, company, doc, writeauthority.OpDocumentCancel, nil)
+		_, err = repo.updateStatusWithGrant(spoof, doc, uuid.New(), domain.DocumentStatusCancelled, policyDocumentVersion(t, ctx, admin, doc))
+		expectPolicyCode(t, err, apperrors.CodeForbidden)
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusDraft {
+			t.Fatal("cross-tenant cancel changed the document")
+		}
+		assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 0)
+	})
+	t.Run("R2-cross-company", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		grantCtx := policyGrantContext(ctx, tenant, uuid.New(), doc, writeauthority.OpDocumentCancel, nil)
+		_, err := repo.updateStatusWithGrant(grantCtx, doc, tenant, domain.DocumentStatusCancelled, policyDocumentVersion(t, ctx, admin, doc))
+		expectPolicyCode(t, err, apperrors.CodeForbidden)
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusDraft {
+			t.Fatal("cross-company cancel changed the document")
+		}
+		assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 0)
+	})
+	t.Run("R2-cancel-replay", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		grantCtx := policyGrantContext(ctx, tenant, company, doc, writeauthority.OpDocumentCancel, nil)
+		version := policyDocumentVersion(t, ctx, admin, doc)
+		if _, err := repo.updateStatusWithGrant(grantCtx, doc, tenant, domain.DocumentStatusCancelled, version); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.Exec(ctx, `UPDATE documents.documents SET document_status = 'ARCHIVED' WHERE id = $1`, doc); err != nil {
+			t.Fatal(err)
+		}
+		replayed, err := repo.updateStatusWithGrant(grantCtx, doc, tenant, domain.DocumentStatusCancelled, version)
+		if err != nil || replayed == nil || replayed.DocumentStatus != domain.DocumentStatusArchived {
+			t.Fatalf("replay status=%v err=%v", replayed, err)
+		}
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusArchived {
+			t.Fatal("replay reapplied cancel")
+		}
+		assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 1)
+	})
+	t.Run("R2-ready-and-archive", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		if err := statusGrant(t, ctx, admin, repo, doc, tenant, company, writeauthority.OpDocumentReadyForSigning, domain.DocumentStatusReadyForSigning); err != nil {
+			t.Fatal(err)
+		}
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusReadyForSigning {
+			t.Fatal("ready-for-signing did not commit")
+		}
+		signed, _, signedTenant, signedCompany := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusSigned)
+		if err := statusGrant(t, ctx, admin, repo, signed, signedTenant, signedCompany, writeauthority.OpDocumentArchive, domain.DocumentStatusArchived); err != nil {
+			t.Fatal(err)
+		}
+		if policyStatus(t, ctx, admin, signed) != domain.DocumentStatusArchived {
+			t.Fatal("archive did not commit")
+		}
+		assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 1)
+		assertPolicyQuiet(t, ctx, admin, signed, signedTenant, signedCompany, 0, 1)
+	})
+	t.Run("R2-legacy-cancel", func(t *testing.T) {
+		doc, _, tenant, _ := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		if _, err := repo.UpdateDocumentStatus(context.Background(), doc, tenant, domain.DocumentStatusCancelled, policyDocumentVersion(t, ctx, admin, doc)); err != nil {
+			t.Fatal(err)
+		}
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusCancelled {
+			t.Fatal("legacy cancel was blocked")
+		}
+	})
 }
 
 func insertPolicyDocument(t *testing.T, ctx context.Context, admin *pgxpool.Pool, status string) (uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) {
@@ -220,6 +334,81 @@ func policyGrantContext(ctx context.Context, tenant, company, document uuid.UUID
 		JWTID: uuid.NewString(), RequestBindingHash: strings.Repeat("ab", 32),
 		IssuedAt: time.Now().Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(),
 	}})
+}
+
+func holdStatusMutation(t *testing.T, ctx context.Context, admin *pgxpool.Pool, repo *DocumentRepository, doc, tenant, company uuid.UUID, operation writeauthority.Operation, requested, interim string) {
+	t.Helper()
+	hold, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(ctx)
+	var locked uuid.UUID
+	if err := hold.QueryRow(ctx, `SELECT id FROM documents.documents WHERE id = $1 FOR UPDATE`, doc).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	grantCtx := policyGrantContext(ctx, tenant, company, doc, operation, nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := repo.updateStatusWithGrant(grantCtx, doc, tenant, requested, policyDocumentVersion(t, ctx, admin, doc))
+		done <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := hold.Exec(ctx, `UPDATE documents.documents SET document_status = $2 WHERE id = $1`, doc, interim); err != nil {
+		t.Fatal(err)
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	expectPolicyCode(t, <-done, apperrors.CodeConflict)
+	if policyStatus(t, ctx, admin, doc) != interim {
+		t.Fatalf("stale %s overwrote %s", operation, interim)
+	}
+	assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 0)
+}
+
+func assertStatusDenied(t *testing.T, ctx context.Context, admin *pgxpool.Pool, repo *DocumentRepository, initial string, operation writeauthority.Operation, requested, want string) {
+	t.Helper()
+	doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, initial)
+	err := statusGrant(t, ctx, admin, repo, doc, tenant, company, operation, requested)
+	expectPolicyCode(t, err, apperrors.CodeConflict)
+	if policyStatus(t, ctx, admin, doc) != want {
+		t.Fatalf("status changed from %s", initial)
+	}
+	assertPolicyQuiet(t, ctx, admin, doc, tenant, company, 0, 0)
+}
+
+func statusGrant(t *testing.T, ctx context.Context, admin *pgxpool.Pool, repo *DocumentRepository, doc, tenant, company uuid.UUID, operation writeauthority.Operation, status string) error {
+	t.Helper()
+	grantCtx := policyGrantContext(ctx, tenant, company, doc, operation, nil)
+	_, err := repo.updateStatusWithGrant(grantCtx, doc, tenant, status, policyDocumentVersion(t, ctx, admin, doc))
+	return err
+}
+
+func policyDocumentVersion(t *testing.T, ctx context.Context, admin *pgxpool.Pool, doc uuid.UUID) int {
+	t.Helper()
+	var version int
+	if err := admin.QueryRow(ctx, `SELECT version FROM documents.documents WHERE id = $1`, doc).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+func policyStatus(t *testing.T, ctx context.Context, admin *pgxpool.Pool, doc uuid.UUID) string {
+	t.Helper()
+	var status string
+	if err := admin.QueryRow(ctx, `SELECT document_status FROM documents.documents WHERE id = $1`, doc).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+func expectPolicyCode(t *testing.T, err error, code apperrors.Code) {
+	t.Helper()
+	var appErr *apperrors.AppError
+	if !errors.As(err, &appErr) || appErr.Code != code {
+		t.Fatalf("err=%v want %s", err, code)
+	}
 }
 
 func assertPolicyQuiet(t *testing.T, ctx context.Context, admin *pgxpool.Pool, doc, tenant, company uuid.UUID, files, spent int) {

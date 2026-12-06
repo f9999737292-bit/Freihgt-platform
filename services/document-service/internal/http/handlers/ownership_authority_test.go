@@ -159,6 +159,57 @@ func TestOwnershipAuthenticationR1(t *testing.T) {
 	})
 }
 
+func TestOwnershipAuthenticationR2(t *testing.T) {
+	const ownershipToken = "ownership-gateway-token-r2"
+	const podToken = "pod-shipment-token-r2"
+	tenant := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	company := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	documentID := uuid.MustParse("33333333-3333-4333-8333-333333333333")
+	path := ownershipPath(documentID, company, string(writeauthority.OpDocumentFileUpload))
+	docs := &routeDocs{doc: &domain.Document{
+		ID: documentID, TenantID: tenant, OwnerCompanyID: company,
+		DocumentStatus: domain.DocumentStatusDraft, Version: 2,
+	}}
+	svc := service.NewDocumentService(docs)
+	t.Setenv(ownershipTokenEnv, ownershipToken)
+	t.Setenv("POD_ACTION_EVIDENCE_SHIPMENT_SERVICE_TOKEN", podToken)
+	ownership := ownershipRouter(NewOwnershipHandlerFromEnv(svc))
+	pod := chi.NewRouter()
+	pod.Use(internalauth.Config{Token: podToken}.Middleware)
+	pod.Use(RequireShipmentServiceCaller)
+	pod.Get("/internal/v1/pod-action-evidence", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	valid := serveOwnership(ownership, path, map[string]string{
+		"X-Tenant-ID": tenant.String(), "X-Internal-Service-Token": ownershipToken, "X-Internal-Service-Name": ownershipGatewayCaller,
+	})
+	wrong := serveOwnership(ownership, path, map[string]string{
+		"X-Tenant-ID": tenant.String(), "X-Internal-Service-Token": "not-a-configured-token", "X-Internal-Service-Name": ownershipGatewayCaller,
+	})
+	cross := serveOwnership(ownership, path, map[string]string{
+		"X-Tenant-ID": tenant.String(), "X-Internal-Service-Token": podToken, "X-Internal-Service-Name": ownershipGatewayCaller,
+	})
+	missing := serveOwnership(ownership, path, map[string]string{
+		"X-Tenant-ID": tenant.String(), "X-Internal-Service-Name": ownershipGatewayCaller,
+	})
+	podWithOwnership := serveOwnership(pod, "/internal/v1/pod-action-evidence", map[string]string{
+		"X-Internal-Service-Token": ownershipToken, "X-Internal-Service-Name": "shipment-service",
+	})
+	podValid := serveOwnership(pod, "/internal/v1/pod-action-evidence", map[string]string{
+		"X-Internal-Service-Token": podToken, "X-Internal-Service-Name": "shipment-service",
+	})
+	if valid.Code != http.StatusOK || wrong.Code != http.StatusUnauthorized || cross.Code != http.StatusUnauthorized || missing.Code != http.StatusUnauthorized || podWithOwnership.Code != http.StatusUnauthorized || podValid.Code != http.StatusNoContent {
+		t.Fatalf("valid=%d wrong=%d cross=%d missing=%d pod-cross=%d pod-valid=%d", valid.Code, wrong.Code, cross.Code, missing.Code, podWithOwnership.Code, podValid.Code)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{valid, wrong, cross, missing, podWithOwnership, podValid} {
+		body := rec.Body.String()
+		if strings.Contains(body, ownershipToken) || strings.Contains(body, podToken) {
+			t.Fatal("response included a credential")
+		}
+	}
+}
+
 func ownershipRouter(handler *OwnershipHandler) http.Handler {
 	router := chi.NewRouter()
 	router.Get("/internal/v1/documents/{documentId}/write-authority", handler.Get)
