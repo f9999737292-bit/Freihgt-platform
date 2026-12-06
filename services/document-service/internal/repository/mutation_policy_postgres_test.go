@@ -281,6 +281,143 @@ func TestMutationPolicyPostgresR1(t *testing.T) {
 			t.Fatal("legacy cancel was blocked")
 		}
 	})
+
+	t.Run("R3-001", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		claims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		grantCtx := policyContext(ctx, claims)
+		type spendResult struct {
+			replay bool
+			err    error
+		}
+		out := make(chan spendResult, 2)
+		waiting := withSpentTableOverlap(t, ctx, admin, func() {
+			for i := 0; i < 2; i++ {
+				go func() {
+					tx, err := repo.pool.Begin(ctx)
+					if err != nil {
+						out <- spendResult{err: err}
+						return
+					}
+					replay, err := writegrant.Spend(grantCtx, tx)
+					if err != nil {
+						_ = tx.Rollback(ctx)
+						out <- spendResult{err: err}
+						return
+					}
+					out <- spendResult{replay: replay, err: tx.Commit(ctx)}
+				}()
+			}
+		})
+		if waiting < 2 {
+			t.Fatalf("R3-001 overlap not proven, waiting=%d", waiting)
+		}
+		first, second := <-out, <-out
+		if first.err != nil || second.err != nil || first.replay == second.replay {
+			t.Fatalf("R3-001 first replay=%t err=%v second replay=%t err=%v", first.replay, first.err, second.replay, second.err)
+		}
+		if policyGrantCount(t, ctx, admin, claims.JWTID) != 1 {
+			t.Fatal("R3-001 persisted more than one grant row")
+		}
+	})
+	t.Run("R3-002", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		claims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		errs := overlapStatusGrants(t, ctx, admin, repo, doc, tenant, claims, domain.DocumentStatusCancelled, before, claims, domain.DocumentStatusCancelled, before)
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("R3-002 errs=%v %v", errs[0], errs[1])
+		}
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusCancelled || policyDocumentVersion(t, ctx, admin, doc) != before+1 {
+			t.Fatal("R3-002 applied cancel more than once")
+		}
+		if policyGrantCount(t, ctx, admin, claims.JWTID) != 1 {
+			t.Fatal("R3-002 persisted more than one grant row")
+		}
+	})
+	t.Run("R3-003", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		cancelClaims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		archiveClaims := cancelClaims
+		archiveClaims.Operation = writeauthority.OpDocumentArchive
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		errs := overlapStatusGrants(t, ctx, admin, repo, doc, tenant, cancelClaims, domain.DocumentStatusCancelled, before, archiveClaims, domain.DocumentStatusArchived, before)
+		if (errs[0] == nil) == (errs[1] == nil) {
+			t.Fatalf("R3-003 errs=%v %v", errs[0], errs[1])
+		}
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusCancelled || policyDocumentVersion(t, ctx, admin, doc) != before+1 {
+			t.Fatal("R3-003 changed the document more than once")
+		}
+		if policyGrantCount(t, ctx, admin, cancelClaims.JWTID) != 1 || policyGrantOperation(t, ctx, admin, cancelClaims.JWTID) != string(writeauthority.OpDocumentCancel) {
+			t.Fatal("R3-003 grant tuple was not the committed cancel")
+		}
+	})
+	t.Run("R3-004", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		claims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		_ = overlapStatusGrants(t, ctx, admin, repo, doc, tenant, claims, domain.DocumentStatusCancelled, before, claims, domain.DocumentStatusCancelled, before)
+		if policyGrantCount(t, ctx, admin, claims.JWTID) != 1 {
+			t.Fatal("R3-004 grant was spent twice")
+		}
+	})
+	t.Run("R3-005", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		claims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		_ = overlapStatusGrants(t, ctx, admin, repo, doc, tenant, claims, domain.DocumentStatusCancelled, before, claims, domain.DocumentStatusCancelled, before)
+		if policyDocumentVersion(t, ctx, admin, doc) != before+1 || policyStatus(t, ctx, admin, doc) != domain.DocumentStatusCancelled {
+			t.Fatal("R3-005 document was mutated twice")
+		}
+	})
+	t.Run("R3-006", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		cancelClaims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		archiveClaims := cancelClaims
+		archiveClaims.Operation = writeauthority.OpDocumentArchive
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		errs := overlapStatusGrants(t, ctx, admin, repo, doc, tenant, cancelClaims, domain.DocumentStatusCancelled, before, archiveClaims, domain.DocumentStatusArchived, before)
+		if (errs[0] == nil) == (errs[1] == nil) {
+			t.Fatalf("R3-006 errs=%v %v", errs[0], errs[1])
+		}
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusCancelled || policyDocumentVersion(t, ctx, admin, doc) != before+1 || policyGrantCount(t, ctx, admin, cancelClaims.JWTID) != 1 {
+			t.Fatalf("R3-006 status=%s version=%d spent=%d before=%d", policyStatus(t, ctx, admin, doc), policyDocumentVersion(t, ctx, admin, doc), policyGrantCount(t, ctx, admin, cancelClaims.JWTID), before)
+		}
+	})
+	t.Run("R3-007", func(t *testing.T) {
+		doc, _, tenant, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		claims := policyClaims(tenant, company, doc, writeauthority.OpDocumentCancel, "")
+		before := policyDocumentVersion(t, ctx, admin, doc)
+		_ = overlapStatusGrants(t, ctx, admin, repo, doc, tenant, claims, domain.DocumentStatusCancelled, before, claims, domain.DocumentStatusCancelled, before)
+		var operation, tenantID, companyID string
+		if err := admin.QueryRow(ctx, `
+			SELECT operation, tenant_id::text, company_id::text
+			FROM documents.write_grant_spent WHERE jti = $1::uuid`, claims.JWTID).Scan(&operation, &tenantID, &companyID); err != nil {
+			t.Fatal(err)
+		}
+		if operation != string(claims.Operation) || tenantID != claims.TenantID || companyID != claims.CompanyID || policyGrantCount(t, ctx, admin, claims.JWTID) != 1 {
+			t.Fatal("R3-007 stored grant tuple does not match the committed claims")
+		}
+	})
+	t.Run("R3-008", func(t *testing.T) {
+		doc, _, _, company := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		foreign := uuid.New()
+		claims := policyClaims(foreign, company, doc, writeauthority.OpDocumentCancel, "")
+		_, err := repo.updateStatusWithGrant(policyContext(ctx, claims), doc, foreign, domain.DocumentStatusCancelled, policyDocumentVersion(t, ctx, admin, doc))
+		expectPolicyCode(t, err, apperrors.CodeNotFound)
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusDraft || policyGrantCount(t, ctx, admin, claims.JWTID) != 0 {
+			t.Fatal("R3-008 cross-tenant cancel changed state")
+		}
+	})
+	t.Run("R3-009", func(t *testing.T) {
+		doc, _, tenant, _ := insertPolicyDocument(t, ctx, admin, domain.DocumentStatusDraft)
+		claims := policyClaims(tenant, uuid.New(), doc, writeauthority.OpDocumentCancel, "")
+		_, err := repo.updateStatusWithGrant(policyContext(ctx, claims), doc, tenant, domain.DocumentStatusCancelled, policyDocumentVersion(t, ctx, admin, doc))
+		expectPolicyCode(t, err, apperrors.CodeForbidden)
+		if policyStatus(t, ctx, admin, doc) != domain.DocumentStatusDraft || policyGrantCount(t, ctx, admin, claims.JWTID) != 0 {
+			t.Fatal("R3-009 cross-company cancel changed state")
+		}
+	})
 }
 
 func insertPolicyDocument(t *testing.T, ctx context.Context, admin *pgxpool.Pool, status string) (uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) {
@@ -319,6 +456,92 @@ func policyFile(version uuid.UUID) domain.CreateDocumentFileInput {
 		DocumentVersionID: version, FileType: domain.FileTypePDF, StorageProvider: "S3",
 		ObjectKey: "objects/" + version.String(), ChecksumSHA256: &sum,
 	}
+}
+
+func policyClaims(tenant, company, document uuid.UUID, operation writeauthority.Operation, jti string) writeauthority.GrantClaims {
+	if jti == "" {
+		jti = uuid.NewString()
+	}
+	resource := document.String()
+	return writeauthority.GrantClaims{
+		Issuer: writeauthority.IssuerGateway, Audience: writeauthority.Audience, KeyID: "gw-test",
+		Subject: uuid.NewString(), ActKind: writeauthority.ActKindUser, ActService: writeauthority.ActServiceGateway,
+		TenantID: tenant.String(), CompanyID: company.String(), Operation: operation,
+		ResourceType: writeauthority.ResourceDocument, ResourceID: &resource,
+		JWTID: jti, RequestBindingHash: strings.Repeat("ab", 32),
+		IssuedAt: time.Now().Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}
+}
+
+func policyContext(ctx context.Context, claims writeauthority.GrantClaims) context.Context {
+	return writegrant.WithVerified(ctx, writegrant.Verified{Claims: claims})
+}
+
+func withSpentTableOverlap(t *testing.T, ctx context.Context, admin *pgxpool.Pool, start func()) int {
+	t.Helper()
+	hold, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(ctx)
+	if _, err := hold.Exec(ctx, `LOCK TABLE documents.write_grant_spent IN EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	deadline := time.Now().Add(20 * time.Second)
+	waiting := 0
+	for time.Now().Before(deadline) {
+		if err := admin.QueryRow(ctx, `
+			SELECT count(*) FROM pg_locks
+			WHERE relation = 'documents.write_grant_spent'::regclass AND NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return waiting
+}
+
+func overlapStatusGrants(t *testing.T, ctx context.Context, admin *pgxpool.Pool, repo *DocumentRepository, doc, tenant uuid.UUID, left writeauthority.GrantClaims, leftStatus string, leftVersion int, right writeauthority.GrantClaims, rightStatus string, rightVersion int) [2]error {
+	t.Helper()
+	out := make(chan error, 2)
+	waiting := withSpentTableOverlap(t, ctx, admin, func() {
+		go func() {
+			_, err := repo.updateStatusWithGrant(policyContext(ctx, left), doc, tenant, leftStatus, leftVersion)
+			out <- err
+		}()
+		go func() {
+			_, err := repo.updateStatusWithGrant(policyContext(ctx, right), doc, tenant, rightStatus, rightVersion)
+			out <- err
+		}()
+	})
+	if waiting < 2 {
+		t.Fatalf("overlap not proven, waiting=%d", waiting)
+	}
+	return [2]error{<-out, <-out}
+}
+
+func policyGrantCount(t *testing.T, ctx context.Context, admin *pgxpool.Pool, jti string) int {
+	t.Helper()
+	var count int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM documents.write_grant_spent WHERE jti = $1::uuid`, jti).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func policyGrantOperation(t *testing.T, ctx context.Context, admin *pgxpool.Pool, jti string) string {
+	t.Helper()
+	var operation string
+	if err := admin.QueryRow(ctx, `SELECT operation FROM documents.write_grant_spent WHERE jti = $1::uuid`, jti).Scan(&operation); err != nil {
+		t.Fatal(err)
+	}
+	return operation
 }
 
 func policyGrantContext(ctx context.Context, tenant, company, document uuid.UUID, operation writeauthority.Operation, binding map[string]any) context.Context {

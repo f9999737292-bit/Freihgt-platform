@@ -210,6 +210,35 @@ func TestOwnershipAuthenticationR2(t *testing.T) {
 	}
 }
 
+func TestWhitespaceInternalTokenDoesNotAuthorizeR3(t *testing.T) {
+	tenant := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	company := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	documentID := uuid.MustParse("33333333-3333-4333-8333-333333333333")
+	path := ownershipPath(documentID, company, string(writeauthority.OpDocumentFileUpload))
+	svc := service.NewDocumentService(&routeDocs{doc: &domain.Document{
+		ID: documentID, TenantID: tenant, OwnerCompanyID: company,
+		DocumentStatus: domain.DocumentStatusDraft, Version: 2,
+	}})
+	t.Setenv(ownershipTokenEnv, " \t ")
+	t.Setenv("POD_ACTION_EVIDENCE_SHIPMENT_SERVICE_TOKEN", " \t ")
+	ownership := ownershipRouter(NewOwnershipHandlerFromEnv(svc))
+	pod := chi.NewRouter()
+	pod.Use(internalauth.Config{Token: " \t "}.Middleware)
+	pod.Use(RequireShipmentServiceCaller)
+	pod.Get("/internal/v1/pod-action-evidence", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	ownershipRec := serveOwnership(ownership, path, map[string]string{
+		"X-Tenant-ID": tenant.String(), "X-Internal-Service-Token": " \t ", "X-Internal-Service-Name": ownershipGatewayCaller,
+	})
+	podRec := serveOwnership(pod, "/internal/v1/pod-action-evidence", map[string]string{
+		"X-Internal-Service-Token": " \t ", "X-Internal-Service-Name": "shipment-service",
+	})
+	if ownershipRec.Code != http.StatusUnauthorized || podRec.Code != http.StatusUnauthorized {
+		t.Fatalf("ownership=%d pod=%d", ownershipRec.Code, podRec.Code)
+	}
+}
+
 func ownershipRouter(handler *OwnershipHandler) http.Handler {
 	router := chi.NewRouter()
 	router.Get("/internal/v1/documents/{documentId}/write-authority", handler.Get)
