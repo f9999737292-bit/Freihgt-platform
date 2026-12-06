@@ -6,13 +6,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/freight-platform/billing-register-service/internal/domain"
-	"github.com/freight-platform/billing-register-service/internal/repository"
 	apperrors "github.com/freight-platform/billing-register-service/internal/platform/errors"
+	"github.com/freight-platform/billing-register-service/internal/podguard"
+	"github.com/freight-platform/billing-register-service/internal/repository"
 )
 
 type BillingRegisterStore interface {
 	CompanyExists(ctx context.Context, companyID, tenantID uuid.UUID) (bool, error)
 	GetShipmentStatus(ctx context.Context, shipmentID, tenantID uuid.UUID) (string, error)
+	SettlementShipmentID(ctx context.Context, tenantID, settlementID uuid.UUID) (uuid.UUID, error)
 	Create(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error)
 	CreateWithAudit(ctx context.Context, in domain.CreateBillingRegisterInput, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
 	GetDetail(ctx context.Context, id uuid.UUID) (*repository.RegisterDetail, error)
@@ -48,6 +50,7 @@ type BillingRegisterService struct {
 	registers   BillingRegisterStore
 	obligations PaymentObligationLookup
 	payments    PaymentObligationEnsurer
+	pod         podguard.Gate
 }
 
 func NewBillingRegisterService(registers BillingRegisterStore) *BillingRegisterService {
@@ -56,6 +59,11 @@ func NewBillingRegisterService(registers BillingRegisterStore) *BillingRegisterS
 
 func NewBillingRegisterServiceWithPayments(registers BillingRegisterStore, obligations PaymentObligationLookup, payments PaymentObligationEnsurer) *BillingRegisterService {
 	return &BillingRegisterService{registers: registers, obligations: obligations, payments: payments}
+}
+
+func (s *BillingRegisterService) WithPODGate(gate podguard.Gate) *BillingRegisterService {
+	s.pod = gate
+	return s
 }
 
 func (s *BillingRegisterService) Create(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error) {
@@ -152,6 +160,9 @@ func (s *BillingRegisterService) IncludeSettlement(ctx context.Context, register
 	if err := domain.ValidateSettlementActor(actor); err != nil {
 		return nil, err
 	}
+	if err := s.admitSettlement(ctx, actor.TenantID, settlementID); err != nil {
+		return nil, err
+	}
 	return s.registers.IncludeSettlement(ctx, registerID, settlementID, actor)
 }
 
@@ -191,6 +202,9 @@ func (s *BillingRegisterService) AddItem(ctx context.Context, registerID uuid.UU
 		return nil, err
 	}
 	if err := domain.ValidateShipmentForBilling(status); err != nil {
+		return nil, err
+	}
+	if _, err := s.pod.Admit(ctx, actor.TenantID, []uuid.UUID{in.ShipmentID}); err != nil {
 		return nil, err
 	}
 	vatRate := in.VATRate
@@ -314,7 +328,55 @@ func (s *BillingRegisterService) SyncPaidFromObligation(ctx context.Context, reg
 }
 
 func (s *BillingRegisterService) Close(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error) {
+	if registerID == uuid.Nil {
+		return nil, apperrors.Validation("id is required", map[string]any{"field": "id"})
+	}
+	if err := domain.ValidateSettlementActor(actor); err != nil {
+		return nil, err
+	}
+	if err := s.admitRegisterShipments(ctx, registerID, actor.TenantID); err != nil {
+		return nil, err
+	}
 	return s.transitionForActor(ctx, registerID, actor, domain.ValidateCloseRegisterStatus, domain.RegisterStatusClosed, domain.RegisterAuditClosed)
+}
+
+func (s *BillingRegisterService) admitSettlement(ctx context.Context, tenantID, settlementID uuid.UUID) error {
+	if !s.pod.Enabled() {
+		return nil
+	}
+	shipmentID, err := s.registers.SettlementShipmentID(ctx, tenantID, settlementID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pod.Admit(ctx, tenantID, []uuid.UUID{shipmentID})
+	return err
+}
+
+func (s *BillingRegisterService) admitRegisterShipments(ctx context.Context, registerID, tenantID uuid.UUID) error {
+	if !s.pod.Enabled() {
+		return nil
+	}
+	detail, err := s.registers.GetDetailByTenant(ctx, registerID, tenantID)
+	if err != nil {
+		return err
+	}
+	if detail == nil || detail.Register == nil {
+		return apperrors.NotFound("billing register not found")
+	}
+	ids := make([]uuid.UUID, 0, len(detail.Items))
+	seen := map[uuid.UUID]struct{}{}
+	for _, item := range detail.Items {
+		if item.ShipmentID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[item.ShipmentID]; ok {
+			continue
+		}
+		seen[item.ShipmentID] = struct{}{}
+		ids = append(ids, item.ShipmentID)
+	}
+	_, err = s.pod.Admit(ctx, tenantID, ids)
+	return err
 }
 
 func (s *BillingRegisterService) transitionForActor(

@@ -15,12 +15,13 @@ import (
 	"github.com/freight-platform/billing-register-service/internal/config"
 	httpserver "github.com/freight-platform/billing-register-service/internal/http"
 	"github.com/freight-platform/billing-register-service/internal/http/handlers"
+	billingobs "github.com/freight-platform/billing-register-service/internal/observability"
 	"github.com/freight-platform/billing-register-service/internal/outbox"
 	"github.com/freight-platform/billing-register-service/internal/platform/database"
 	"github.com/freight-platform/billing-register-service/internal/platform/logger"
+	"github.com/freight-platform/billing-register-service/internal/podguard"
 	"github.com/freight-platform/billing-register-service/internal/repository"
 	"github.com/freight-platform/billing-register-service/internal/service"
-	billingobs "github.com/freight-platform/billing-register-service/internal/observability"
 	"github.com/freight-platform/shared-go/metrics"
 )
 
@@ -57,9 +58,10 @@ func main() {
 	obligationLookup := repository.NewPaymentObligationLookupRepository(db.Pool)
 	paymentClient := client.NewPaymentServiceClient(cfg.PaymentServiceURL, cfg.InternalServiceToken)
 
-	registerSvc := service.NewBillingRegisterServiceWithPayments(registerRepo, obligationLookup, paymentClient)
+	podGate := podguard.ProductionGate(cfg.PODProtectedFlowEnabled)
+	registerSvc := service.NewBillingRegisterServiceWithPayments(registerRepo, obligationLookup, paymentClient).WithPODGate(podGate)
 	closingSvc := service.NewClosingDocumentService(registerRepo, closingRepo)
-	settlementSvc := service.NewFreightSettlementService(settlementRepo)
+	settlementSvc := service.NewFreightSettlementService(settlementRepo).WithPODGate(podGate)
 	actorResolver := handlers.NewSettlementActorResolver(membershipRepo)
 
 	var outboxWorker *outbox.Worker

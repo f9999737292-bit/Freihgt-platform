@@ -29,9 +29,12 @@ type ShipmentSettlementContext struct {
 	CurrencyCode        string
 	VATRate             *float64
 	HasPOD              bool
-	PricingModelVersion *string
-	RateSnapshotID      *uuid.UUID
-	PricingSource       *string
+	// ProtectedEvidenceAccepted is set by the billing service after the protected
+	// POD gate admits completed evidence. It is not a client field.
+	ProtectedEvidenceAccepted bool
+	PricingModelVersion       *string
+	RateSnapshotID            *uuid.UUID
+	PricingSource             *string
 }
 
 type SettlementDetail struct {
@@ -175,7 +178,8 @@ func parseSettlementAmountDecimal(raw string) (decimal.Decimal, error) {
 }
 
 func (r *FreightSettlementRepository) CreateSettlement(ctx context.Context, in domain.CreateFreightSettlementInput, ctxData *ShipmentSettlementContext) (*domain.FreightSettlement, error) {
-	if err := domain.ValidateShipmentEligibleForSettlement(ctxData.ShipmentStatus, ctxData.HasPOD); err != nil {
+	proof := domain.SettlementDocumentaryProof(ctxData.HasPOD, ctxData.ProtectedEvidenceAccepted)
+	if err := domain.ValidateShipmentEligibleForSettlement(ctxData.ShipmentStatus, proof); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateSettlementAccess(&domain.FreightSettlement{

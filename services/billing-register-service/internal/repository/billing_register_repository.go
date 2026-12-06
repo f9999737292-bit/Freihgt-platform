@@ -28,13 +28,13 @@ func (r *BillingRegisterRepository) SetOutboxEmitter(emitter *FreightCostOutboxE
 }
 
 type RegisterDetail struct {
-	Register                 *domain.BillingRegister
-	Items                    []domain.BillingRegisterItem
-	ClosingDocumentPackages  []domain.ClosingDocumentPackage
-	Invoices                 []domain.Invoice
-	Acts                     []domain.Act
-	VATInvoices              []domain.VATInvoice
-	UPDDocuments             []domain.UPDDocument
+	Register                *domain.BillingRegister
+	Items                   []domain.BillingRegisterItem
+	ClosingDocumentPackages []domain.ClosingDocumentPackage
+	Invoices                []domain.Invoice
+	Acts                    []domain.Act
+	VATInvoices             []domain.VATInvoice
+	UPDDocuments            []domain.UPDDocument
 }
 
 func (r *BillingRegisterRepository) CompanyExists(ctx context.Context, companyID, tenantID uuid.UUID) (bool, error) {
@@ -57,6 +57,22 @@ func (r *BillingRegisterRepository) GetShipmentStatus(ctx context.Context, shipm
 		return "", mapDBError(err)
 	}
 	return status, nil
+}
+
+func (r *BillingRegisterRepository) SettlementShipmentID(ctx context.Context, tenantID, settlementID uuid.UUID) (uuid.UUID, error) {
+	const query = `
+		SELECT shipment_id
+		FROM billing.freight_settlements
+		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`
+	var shipmentID uuid.UUID
+	err := r.pool.QueryRow(ctx, query, settlementID, tenantID).Scan(&shipmentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, apperrors.NotFound("freight settlement not found")
+	}
+	if err != nil {
+		return uuid.Nil, mapDBError(err)
+	}
+	return shipmentID, nil
 }
 
 func (r *BillingRegisterRepository) Create(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error) {
