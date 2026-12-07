@@ -29,6 +29,6 @@ Apply UP on a database migrated through `000108`, call the function as the billi
 
 The function is unused while the flag is off, so applying UP does not change settlement, register, pricing, or VAT behavior. Deployment order is migrate, then a later GO before the flag can be set. Rollback order is flag off, application back to `UnavailableAuthority`, then DOWN. DOWN while a process still calls the function makes that call fail closed, which is acceptable only after the flag is off.
 
-PR #429 and PR #430 do not add a platform migration on `main`. If either merges a migration first, this proposal is renumbered. It is not applied beside them in this stage.
+PR #429 and PR #430 are merged. Neither added a file under `infrastructure/migrations`. This proposal still reserves no number.
 
 Existing RLS on `documents.write_grant_spent` and `documents.document_create_idempotency` is unchanged. The definer owner bypasses RLS on purpose and must not read those two tables.
