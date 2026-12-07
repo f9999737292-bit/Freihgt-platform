@@ -9,18 +9,18 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/freight-platform/billing-register-service/internal/domain"
-	"github.com/freight-platform/billing-register-service/internal/repository"
 	apperrors "github.com/freight-platform/billing-register-service/internal/platform/errors"
+	"github.com/freight-platform/billing-register-service/internal/repository"
 )
 
 type mockRegisterStore struct {
-	createFn                        func(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error)
-	getByIDAndTenantFn              func(ctx context.Context, id, tenantID uuid.UUID) (*domain.BillingRegister, error)
-	addItemFn                       func(ctx context.Context, registerID uuid.UUID, amounts domain.ItemAmounts, in domain.CreateBillingRegisterItemInput) (*domain.BillingRegisterItem, error)
-	calculateForActorFn             func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
-	approveForActorFn               func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
-	transitionStatusForActorFn      func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput, nextStatus, auditEvent string, validate func(string) error) (*domain.BillingRegister, error)
-	getShipmentStatusFn             func(ctx context.Context, shipmentID, tenantID uuid.UUID) (string, error)
+	createFn                   func(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error)
+	getByIDAndTenantFn         func(ctx context.Context, id, tenantID uuid.UUID) (*domain.BillingRegister, error)
+	addItemFn                  func(ctx context.Context, registerID uuid.UUID, amounts domain.ItemAmounts, in domain.CreateBillingRegisterItemInput) (*domain.BillingRegisterItem, error)
+	calculateForActorFn        func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
+	approveForActorFn          func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
+	transitionStatusForActorFn func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput, nextStatus, auditEvent string, validate func(string) error) (*domain.BillingRegister, error)
+	getShipmentStatusFn        func(ctx context.Context, shipmentID, tenantID uuid.UUID) (string, error)
 }
 
 func (m *mockRegisterStore) CompanyExists(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
@@ -28,6 +28,9 @@ func (m *mockRegisterStore) CompanyExists(context.Context, uuid.UUID, uuid.UUID)
 }
 func (m *mockRegisterStore) GetShipmentStatus(ctx context.Context, shipmentID, tenantID uuid.UUID) (string, error) {
 	return m.getShipmentStatusFn(ctx, shipmentID, tenantID)
+}
+func (m *mockRegisterStore) SettlementShipmentID(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	return uuid.Nil, nil
 }
 func (m *mockRegisterStore) Create(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error) {
 	if m.createFn == nil {
@@ -113,10 +116,10 @@ func testBuyerActor(tenantID, companyID, userID uuid.UUID) domain.SettlementActo
 }
 
 type mockClosingStore struct {
-	createInvoiceFn   func(ctx context.Context, register *domain.BillingRegister, in domain.CreateInvoiceInput) (*domain.Invoice, error)
-	createActFn       func(ctx context.Context, register *domain.BillingRegister, in domain.CreateActInput) (*domain.Act, error)
+	createInvoiceFn    func(ctx context.Context, register *domain.BillingRegister, in domain.CreateInvoiceInput) (*domain.Invoice, error)
+	createActFn        func(ctx context.Context, register *domain.BillingRegister, in domain.CreateActInput) (*domain.Act, error)
 	createVATInvoiceFn func(ctx context.Context, register *domain.BillingRegister, in domain.CreateVATInvoiceInput) (*domain.VATInvoice, error)
-	createUPDFn       func(ctx context.Context, register *domain.BillingRegister, in domain.CreateUPDInput) (*domain.UPDDocument, error)
+	createUPDFn        func(ctx context.Context, register *domain.BillingRegister, in domain.CreateUPDInput) (*domain.UPDDocument, error)
 }
 
 func (m *mockClosingStore) CreatePackage(context.Context, uuid.UUID, domain.CreateClosingDocumentPackageInput) (*domain.ClosingDocumentPackage, error) {

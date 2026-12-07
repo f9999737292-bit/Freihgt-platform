@@ -1,0 +1,48 @@
+{
+  "repository": "f9999737292-bit/Freihgt-platform",
+  "runs": [
+    {
+      "id": 45708990002,
+      "name": "CI",
+      "head_sha": "0755e2f29c92a96fdf14c4444aa8e3d815c17619",
+      "event": "fixture",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "id": 90002,
+          "name": "cancelled-job",
+          "status": "completed",
+          "conclusion": "cancelled",
+          "run_attempt": 1,
+          "head_sha": "0755e2f29c92a96fdf14c4444aa8e3d815c17619",
+          "log_excerpt": "cancelled by operator",
+          "log_excerpt_verified": false
+        }
+      ]
+    },
+    {
+      "id": 45708990003,
+      "name": "CI",
+      "head_sha": "0755e2f29c92a96fdf14c4444aa8e3d815c17619",
+      "event": "fixture",
+      "status": "completed",
+      "conclusion": "timed_out",
+      "run_attempt": 1,
+      "jobs": [
+        {
+          "id": 90003,
+          "name": "timed-out-job",
+          "status": "completed",
+          "conclusion": "timed_out",
+          "run_attempt": 1,
+          "head_sha": "0755e2f29c92a96fdf14c4444aa8e3d815c17619",
+          "log_excerpt": "timeout",
+          "log_excerpt_verified": false
+        }
+      ]
+    }
+  ],
+  "pulls": []
+}

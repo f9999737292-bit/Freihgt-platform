@@ -7,10 +7,14 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/freight-platform/document-service/internal/http/handlers"
+	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/platform/respond"
 	"github.com/freight-platform/document-service/internal/service"
+	"github.com/freight-platform/document-service/internal/writegrant"
 	"github.com/freight-platform/shared-go/internalauth"
 	"github.com/freight-platform/shared-go/metrics"
 	"github.com/freight-platform/shared-go/observability"
+	"github.com/freight-platform/shared-go/writeauthority"
 )
 
 const serviceName = "document-service"
@@ -26,6 +30,7 @@ func NewRouter(
 	carrierSvc *service.CarrierDocumentService,
 	actionSvc *service.PODActionEvidenceService,
 	internalAuth internalauth.Config,
+	authority *writegrant.Authority,
 ) http.Handler {
 	documentHandler := handlers.NewDocumentHandler(documentSvc)
 	signingHandler := handlers.NewSigningHandler(signingSvc)
@@ -42,23 +47,30 @@ func NewRouter(
 		DB:          db,
 	})
 
+	denyWrite := handlers.DenyUnprovenDocumentWrite(internalAuth)
+	allow := func(op writeauthority.Operation) func(http.Handler) http.Handler {
+		if authority == nil {
+			return denyWrite
+		}
+		return authority.Require(op)
+	}
 	r.Route("/v1/documents", func(r chi.Router) {
-		r.Post("/", documentHandler.Create)
+		r.With(allow(writeauthority.OpDocumentCreate)).Post("/", documentHandler.Create)
 		r.Get("/", documentHandler.List)
 		r.Get("/{id}", documentHandler.GetByID)
-		r.Post("/{id}/versions", documentHandler.CreateVersion)
-		r.Post("/{id}/files", documentHandler.AddFile)
-		r.Post("/{id}/attachments", attachmentHandler.Create)
+		r.With(denyWrite).Post("/{id}/versions", documentHandler.CreateVersion)
+		r.With(allow(writeauthority.OpDocumentFileUpload)).Post("/{id}/files", documentHandler.AddFile)
+		r.With(allow(writeauthority.OpDocumentAttachmentCreate)).Post("/{id}/attachments", attachmentHandler.Create)
 		r.Get("/{id}/attachments/{attachmentId}", attachmentHandler.Get)
 		r.Get("/{id}/attachments/{attachmentId}/content", attachmentHandler.Content)
-		r.Post("/{id}/attachments/{attachmentId}/finalize", attachmentHandler.Finalize)
-		r.Post("/{id}/attachments/{attachmentId}/signatures", attachmentHandler.AttachSignature)
+		r.With(allow(writeauthority.OpDocumentAttachmentFinalize)).Post("/{id}/attachments/{attachmentId}/finalize", attachmentHandler.Finalize)
+		r.With(denyWrite).Post("/{id}/attachments/{attachmentId}/signatures", attachmentHandler.AttachSignature)
 		r.Get("/{id}/attachments/{attachmentId}/signatures/{signatureId}", attachmentHandler.GetSignature)
-		r.Post("/{id}/ready-for-signing", documentHandler.ReadyForSigning)
-		r.Post("/{id}/signing-sessions", signingHandler.CreateSession)
+		r.With(allow(writeauthority.OpDocumentReadyForSigning)).Post("/{id}/ready-for-signing", documentHandler.ReadyForSigning)
+		r.With(denyWrite).Post("/{id}/signing-sessions", signingHandler.CreateSession)
 		r.Post("/{id}/signing-recovery", handlers.RejectSigningRecovery)
-		r.Post("/{id}/cancel", documentHandler.Cancel)
-		r.Post("/{id}/archive", documentHandler.Archive)
+		r.With(allow(writeauthority.OpDocumentCancel)).Post("/{id}/cancel", documentHandler.Cancel)
+		r.With(allow(writeauthority.OpDocumentArchive)).Post("/{id}/archive", documentHandler.Archive)
 	})
 
 	r.Route("/v1/shipper/documents", func(r chi.Router) {
@@ -79,24 +91,37 @@ func NewRouter(
 
 	r.Route("/v1/signing-sessions", func(r chi.Router) {
 		r.Get("/{id}", signingHandler.GetSession)
-		r.Post("/{id}/signatures", signingHandler.AddSignature)
+		r.With(denyWrite).Post("/{id}/signatures", signingHandler.AddSignature)
 	})
 
 	r.Route("/internal/v1/pod-uploads", func(r chi.Router) {
-		r.Post("/", podHandler.CreateIntent)
-		r.Put("/{uploadId}/content", podHandler.UploadContent)
-		r.Post("/{uploadId}/complete", podHandler.Complete)
+		r.With(denyWrite).Post("/", podHandler.CreateIntent)
+		r.With(denyWrite).Put("/{uploadId}/content", podHandler.UploadContent)
+		r.With(denyWrite).Post("/{uploadId}/complete", podHandler.Complete)
 	})
 
 	actionHandler := handlers.NewPODActionEvidenceHandler(actionSvc)
+	podAllow := func(op writeauthority.Operation) func(http.Handler) http.Handler {
+		if authority == nil {
+			return func(http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					respond.Error(w, apperrors.Forbidden("document write authority is unavailable"))
+				})
+			}
+		}
+		return authority.Require(op)
+	}
 	r.Route("/internal/v1/pod-action-evidence", func(r chi.Router) {
 		r.Use(internalAuth.Middleware)
 		r.Use(handlers.RequireShipmentServiceCaller)
-		r.Post("/upload-intents", actionHandler.CreateIntent)
-		r.Put("/upload-intents/{uploadId}/content", actionHandler.UploadContent)
-		r.Post("/upload-intents/{uploadId}/complete", actionHandler.Complete)
+		r.With(podAllow(writeauthority.OpPODActionIntent)).Post("/upload-intents", actionHandler.CreateIntent)
+		r.With(podAllow(writeauthority.OpPODActionContent)).Put("/upload-intents/{uploadId}/content", actionHandler.UploadContent)
+		r.With(podAllow(writeauthority.OpPODActionComplete)).Post("/upload-intents/{uploadId}/complete", actionHandler.Complete)
 		r.Get("/{operatingTenantId}/{executionId}/{executionActionId}", actionHandler.GetEvidence)
 	})
+
+	ownershipHandler := handlers.NewOwnershipHandlerFromEnv(documentSvc)
+	r.Get("/internal/v1/documents/{documentId}/write-authority", ownershipHandler.Get)
 
 	return r
 }

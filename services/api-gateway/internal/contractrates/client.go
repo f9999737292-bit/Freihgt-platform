@@ -11,10 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"github.com/freight-platform/api-gateway/internal/platform/httpredirect"
 	sharedmiddleware "github.com/freight-platform/shared-go/middleware"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 type Client struct {
@@ -64,6 +63,13 @@ func initDownstreamMetrics() {
 func recordDownstream(operation, result string) {
 	initDownstreamMetrics()
 	downstreamRequestsTotal.WithLabelValues(operation, result).Inc()
+}
+
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	if c == nil || c.httpClient == nil || req == nil {
+		return nil, httpredirect.ErrRejected
+	}
+	return httpredirect.Do(c.httpClient, c.baseURL, req)
 }
 
 func (c *Client) Forward(ctx context.Context, in ForwardInput) (status int, body []byte, err error) {
@@ -121,13 +127,6 @@ func (c *Client) Forward(ctx context.Context, in ForwardInput) (status int, body
 		recordDownstream(operation, result)
 	}
 	return resp.StatusCode, raw, nil
-}
-
-func (c *Client) do(req *http.Request) (*http.Response, error) {
-	if c == nil || c.httpClient == nil || req == nil {
-		return nil, httpredirect.ErrRejected
-	}
-	return httpredirect.Do(c.httpClient, c.baseURL, req)
 }
 
 func looksLikeInternalAuthFailure(body []byte) bool {

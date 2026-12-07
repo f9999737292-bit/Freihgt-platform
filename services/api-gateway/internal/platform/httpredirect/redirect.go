@@ -31,11 +31,13 @@ var pinnedHeaders = []string{
 	"Cookie",
 	"Cookie2",
 	"X-Internal-Service-Token",
+	"X-Internal-Service-Name",
 	"X-Upload-Token",
 	"X-Company-ID",
 	"X-Actor-Kind",
 	"X-Driver-ID",
 	"X-Vehicle-ID",
+	"X-Bintrans-Write-Grant",
 }
 
 type trustedSnapshot struct {
@@ -163,10 +165,7 @@ func redirectAllowed(baseURL string, req *http.Request) bool {
 	if target.Hostname() == "" {
 		return false
 	}
-	if !sameOrigin(base, target) {
-		return false
-	}
-	return true
+	return sameOrigin(base, target)
 }
 
 func configuredOrigin(raw string) (*url.URL, bool) {

@@ -61,6 +61,12 @@ const (
 	ReasonNoRemainingRoute         = "NO_REMAINING_ROUTE"
 	ReasonTerminalStop             = "TERMINAL_STOP"
 	ReasonTerminalAction           = "TERMINAL_ACTION"
+
+	ReasonPODEvidenceRequired    = "POD_EVIDENCE_REQUIRED"
+	ReasonPODRequirementUnknown  = "POD_REQUIREMENT_UNKNOWN"
+	ReasonPODEvidenceUnavailable = "POD_EVIDENCE_UNAVAILABLE"
+	ReasonPODShipmentCancelled   = "POD_SHIPMENT_CANCELLED"
+	ReasonPODRevisionMismatch    = "POD_REVISION_MISMATCH"
 )
 
 func IsExecutionKafkaEventType(eventType string) bool {

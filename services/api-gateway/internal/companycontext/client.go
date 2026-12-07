@@ -16,6 +16,7 @@ type UserCompany struct {
 	CompanyID   string
 	CompanyType string
 	RoleCodes   []string
+	RoleIDs     []string
 }
 
 type IdentityClient struct {
@@ -38,7 +39,8 @@ type listUserCompaniesResponse struct {
 		CompanyID   string `json:"company_id"`
 		CompanyType string `json:"company_type"`
 		Roles       []struct {
-			Code string `json:"code"`
+			RoleID string `json:"role_id"`
+			Code   string `json:"code"`
 		} `json:"roles"`
 	} `json:"items"`
 }
@@ -75,18 +77,71 @@ func (c *IdentityClient) ListUserCompanies(ctx context.Context, reqCtx routeauth
 	result := make([]UserCompany, 0, len(payload.Items))
 	for _, item := range payload.Items {
 		roles := make([]string, 0, len(item.Roles))
+		roleIDs := make([]string, 0, len(item.Roles))
 		for _, role := range item.Roles {
 			if code := strings.TrimSpace(role.Code); code != "" {
 				roles = append(roles, code)
+			}
+			if id := strings.TrimSpace(role.RoleID); id != "" {
+				roleIDs = append(roleIDs, id)
 			}
 		}
 		result = append(result, UserCompany{
 			CompanyID:   item.CompanyID,
 			CompanyType: item.CompanyType,
 			RoleCodes:   roles,
+			RoleIDs:     roleIDs,
 		})
 	}
 	return result, nil
+}
+
+type listRolePermissionsResponse struct {
+	Items []struct {
+		Code string `json:"code"`
+	} `json:"items"`
+}
+
+// ListRolePermissions returns permission codes assigned to a role via existing identity RBAC.
+func (c *IdentityClient) ListRolePermissions(ctx context.Context, reqCtx routeauth.RequestContext, roleID string) ([]string, error) {
+	roleID = strings.TrimSpace(roleID)
+	if roleID == "" {
+		return nil, fmt.Errorf("role_id is required")
+	}
+	endpoint := fmt.Sprintf("%s/v1/roles/%s/permissions?tenant_id=%s", c.baseURL, roleID, reqCtx.TenantID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.applyHeaders(req, reqCtx)
+
+	resp, err := c.do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return nil, routeauth.ErrIdentityUnauthorized
+	case http.StatusForbidden:
+		return nil, routeauth.ErrIdentityForbidden
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("identity service returned %d", resp.StatusCode)
+	}
+
+	var payload listRolePermissionsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	codes := make([]string, 0, len(payload.Items))
+	for _, item := range payload.Items {
+		if code := strings.TrimSpace(item.Code); code != "" {
+			codes = append(codes, code)
+		}
+	}
+	return codes, nil
 }
 
 type listUserRolesResponse struct {

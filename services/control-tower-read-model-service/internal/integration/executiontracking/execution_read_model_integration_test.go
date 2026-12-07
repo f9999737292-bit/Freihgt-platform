@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -336,35 +334,6 @@ func stopEvent(t *testing.T, eventType string, operating, executionID, revisionI
 		t.Fatal(err)
 	}
 	return raw
-}
-
-func startExecutionPostgres(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	t.Cleanup(cancel)
-	port := freePort(t)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(port).
-		RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).
-		DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("freight_ct_test").
-		Username("freight").
-		Password("freight").
-		Version(embeddedpostgres.V16).
-		Logger(io.Discard))
-	if err := pg.Start(); err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	pool, err := pgxpool.New(ctx, fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/freight_ct_test?sslmode=disable", port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := applyMigrationsThrough(ctx, pool, 92); err != nil {
-		t.Fatal(err)
-	}
-	return pool
 }
 
 func applyMigrationsThrough(ctx context.Context, pool *pgxpool.Pool, max int) error {

@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/freight-platform/shared-go/metrics"
+	"github.com/freight-platform/shared-go/writeauthority"
 	"github.com/freight-platform/shipment-service/internal/config"
 	httpserver "github.com/freight-platform/shipment-service/internal/http"
 	"github.com/freight-platform/shipment-service/internal/notification"
 	"github.com/freight-platform/shipment-service/internal/outbox"
 	"github.com/freight-platform/shipment-service/internal/platform/database"
 	"github.com/freight-platform/shipment-service/internal/platform/logger"
+	"github.com/freight-platform/shipment-service/internal/podauthority"
 	"github.com/freight-platform/shipment-service/internal/push"
 	"github.com/freight-platform/shipment-service/internal/repository"
 	"github.com/freight-platform/shipment-service/internal/service"
@@ -110,14 +112,34 @@ func main() {
 	if relationshipToken == "" || relationshipToken == cfg.InternalServiceToken {
 		relationshipToken = ""
 	}
-	router := httpserver.WithShipmentRelationshipCreate(
-		httpserver.WithShipmentSourceAuthority(
-			httpserver.NewRouter(log, db.Pool, shipmentSvc, orderExecutionSvc, statusHistorySvc, statusSummarySvc, driverSvc, vehicleSvc, driverOpsSvc, driverTaskSvc, driverStopSvc, evidenceSvc, cfg.InternalServiceToken, executionRepo, cfg.AnalyticsSourceCallerToken),
-			cfg.CompanyRelationshipRevalidationToken,
-			service.NewShipmentSourceAuthority(sourceRepo),
+	var podIssuer *writeauthority.Issuer
+	if cfg.PODProtectedFlowEnabled {
+		podIssuer, err = podauthority.NewIssuerFromPEM(cfg.WriteAuthoritySigningKID, cfg.WriteAuthoritySigningKeyPEM)
+		if err != nil {
+			log.Error("pod authority signing key is invalid")
+			os.Exit(1)
+		}
+		executionCommands.EnablePODProtectedFlow(podauthority.CommandEvidenceAuthority{})
+		shipmentRepo.EnablePODProtectedFlow(podauthority.CommandEvidenceAuthority{})
+		log.Info("pod protected flow reads completed evidence on the command transaction and fails closed if that function or its execute privilege is missing")
+		if podIssuer == nil {
+			log.Info("pod protected flow is on without a signing key; grant mint stays fail-closed")
+		}
+	} else {
+		log.Info("pod protected flow is off; delivery confirm keeps the legacy sequence and grant mint stays disabled")
+	}
+	router := httpserver.WithPODAuthority(
+		httpserver.WithShipmentRelationshipCreate(
+			httpserver.WithShipmentSourceAuthority(
+				httpserver.NewRouter(log, db.Pool, shipmentSvc, orderExecutionSvc, statusHistorySvc, statusSummarySvc, driverSvc, vehicleSvc, driverOpsSvc, driverTaskSvc, driverStopSvc, evidenceSvc, cfg.InternalServiceToken, executionRepo, cfg.AnalyticsSourceCallerToken),
+				cfg.CompanyRelationshipRevalidationToken,
+				service.NewShipmentSourceAuthority(sourceRepo),
+			),
+			cfg.JWTSecret,
+			service.NewRelationshipCreateInitiator(sourceRepo, service.NewCompanyRelationshipCreateClient(cfg.CompanyRelationshipBaseURL, relationshipToken, nil)),
 		),
-		cfg.JWTSecret,
-		service.NewRelationshipCreateInitiator(sourceRepo, service.NewCompanyRelationshipCreateClient(cfg.CompanyRelationshipBaseURL, relationshipToken, nil)),
+		cfg.InternalServiceToken,
+		podauthority.NewService(podauthority.NewPostgresStore(db.Pool), podIssuer),
 	)
 
 	listenAddr, err := config.HTTPListenAddr(cfg.HTTPListenHost, cfg.HTTPPort)

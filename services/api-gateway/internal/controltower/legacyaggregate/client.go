@@ -93,6 +93,13 @@ type remoteSummary struct {
 	Complete         bool             `json:"complete"`
 }
 
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	if c == nil || c.httpClient == nil || req == nil {
+		return nil, httpredirect.ErrRejected
+	}
+	return httpredirect.Do(c.httpClient, c.baseURL, req)
+}
+
 func (c *Client) FetchStatusSummary(ctx context.Context, mode, tenantID, requestID string) (*Summary, *DependencyError) {
 	start := time.Now()
 	result := "SUCCESS"
@@ -188,13 +195,6 @@ func aggregateFromRemote(payload *remoteSummary) AggregateSummary {
 		ByStatus:         byStatus,
 		Complete:         payload.Complete,
 	}
-}
-
-func (c *Client) do(req *http.Request) (*http.Response, error) {
-	if c == nil || c.httpClient == nil || req == nil {
-		return nil, httpredirect.ErrRejected
-	}
-	return httpredirect.Do(c.httpClient, c.baseURL, req)
 }
 
 func classifyRequestError(ctx context.Context, err error) FailureReason {

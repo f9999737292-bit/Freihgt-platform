@@ -13,6 +13,8 @@ import (
 	"github.com/freight-platform/document-service/internal/domain"
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
 	"github.com/freight-platform/document-service/internal/platform/storage"
+	"github.com/freight-platform/document-service/internal/writegrant"
+	"github.com/freight-platform/shared-go/writeauthority"
 )
 
 // PODActionEvidenceStore is the document-side persistence for action-bound POD evidence.
@@ -43,10 +45,18 @@ func ActionObjectPlacementFromConfig(cfg storage.Config) ActionObjectPlacement {
 }
 
 type PODActionEvidenceService struct {
-	store     PODActionEvidenceStore
-	storage   storage.ObjectStore
-	maxBytes  int64
-	placement ActionObjectPlacement
+	store         PODActionEvidenceStore
+	storage       storage.ObjectStore
+	maxBytes      int64
+	placement     ActionObjectPlacement
+	enforceGrants bool
+}
+
+// RequireVerifiedWrites closes protected POD action writes that have no verified grant.
+func (s *PODActionEvidenceService) RequireVerifiedWrites() {
+	if s != nil {
+		s.enforceGrants = true
+	}
 }
 
 func NewPODActionEvidenceService(store PODActionEvidenceStore, objects storage.ObjectStore, maxBytes int64, placement ActionObjectPlacement) *PODActionEvidenceService {
@@ -97,6 +107,12 @@ type CompleteActionPODResult struct {
 }
 
 func (s *PODActionEvidenceService) CreateUploadIntent(ctx context.Context, in CreateActionPODIntentInput) (*ActionPODIntentResult, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpPODActionIntent); err != nil {
+		return nil, err
+	}
 	in.ActionType = strings.TrimSpace(in.ActionType)
 	in.MimeType = strings.TrimSpace(in.MimeType)
 	in.IdempotencyKey = strings.TrimSpace(in.IdempotencyKey)
@@ -105,6 +121,9 @@ func (s *PODActionEvidenceService) CreateUploadIntent(ctx context.Context, in Cr
 	}
 	if in.DocumentTenantID != in.OperatingTenantID {
 		return nil, apperrors.Validation("document tenant must equal the operating tenant", map[string]any{"field": "documentTenantId"})
+	}
+	if err := matchPODGrant(ctx, writeauthority.OpPODActionIntent, pinsFromIntentInput(in)); err != nil {
+		return nil, err
 	}
 
 	existing, err := s.store.FindIntentByIdempotency(ctx, in.DocumentTenantID, in.IdempotencyKey)
@@ -157,8 +176,17 @@ func (s *PODActionEvidenceService) CreateUploadIntent(ctx context.Context, in Cr
 }
 
 func (s *PODActionEvidenceService) UploadContent(ctx context.Context, uploadID uuid.UUID, token string, body io.Reader, confirm domain.SubjectConfirmation) error {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpPODActionContent); err != nil {
+		return err
+	}
 	intent, err := s.store.LoadIntent(ctx, uploadID)
 	if err != nil {
+		return err
+	}
+	if err := matchPODGrant(ctx, writeauthority.OpPODActionContent, pinsFromIntent(intent)); err != nil {
 		return err
 	}
 	if err := confirmMatches(intent, confirm); err != nil {
@@ -182,6 +210,9 @@ func (s *PODActionEvidenceService) UploadContent(ctx context.Context, uploadID u
 	if time.Now().UTC().After(intent.ExpiresAt) {
 		return apperrors.Validation("upload intent expired", nil)
 	}
+	if verified, ok := writegrant.From(ctx); ok && verified.Replay {
+		return nil
+	}
 	exists, err := s.storage.Exists(ctx, intent.ObjectKey)
 	if err != nil {
 		return err
@@ -196,7 +227,13 @@ func (s *PODActionEvidenceService) UploadContent(ctx context.Context, uploadID u
 	if err != nil {
 		return apperrors.Validation("upload failed", map[string]any{"detail": err.Error()})
 	}
-	return s.store.MarkIntentUploaded(ctx, uploadID, size)
+	if err := s.store.MarkIntentUploaded(ctx, uploadID, size); err != nil {
+		// The object write is outside the database transaction. Remove the
+		// uncommitted staging object. This is compensation, not a two-phase commit.
+		_ = s.storage.Delete(ctx, intent.ObjectKey)
+		return err
+	}
+	return nil
 }
 
 func (s *PODActionEvidenceService) recoverUploadedObject(ctx context.Context, uploadID uuid.UUID, objectKey string) error {
@@ -208,20 +245,48 @@ func (s *PODActionEvidenceService) recoverUploadedObject(ctx context.Context, up
 }
 
 func (s *PODActionEvidenceService) CompleteUpload(ctx context.Context, uploadID uuid.UUID, checksum string, confirm domain.SubjectConfirmation) (*CompleteActionPODResult, error) {
+	if s.enforceGrants {
+		ctx = writegrant.MarkProtected(ctx)
+	}
+	if err := requireProtectedOperation(ctx, writeauthority.OpPODActionComplete); err != nil {
+		return nil, err
+	}
 	intent, err := s.store.LoadIntent(ctx, uploadID)
 	if err != nil {
+		return nil, err
+	}
+	if err := matchPODGrant(ctx, writeauthority.OpPODActionComplete, pinsFromIntent(intent)); err != nil {
 		return nil, err
 	}
 	if err := confirmMatches(intent, confirm); err != nil {
 		return nil, err
 	}
 	checksum = strings.ToLower(strings.TrimSpace(checksum))
-	if intent.Status == "completed" {
-		existing, err := s.store.EvidenceByIntent(ctx, uploadID)
+	if verified, ok := writegrant.From(ctx); ok {
+		sum, n, err := hashObject(ctx, s.storage, intent.ObjectKey)
 		if err != nil {
 			return nil, err
 		}
-		return completeResult(existing), nil
+		if !equalHex(sum, checksum) || !equalHex(sum, writegrant.Pin(verified.Claims, writeauthority.PinContentSHA256)) {
+			return nil, apperrors.Validation("actual file checksum does not match", map[string]any{"field": "checksum"})
+		}
+		if sizePin := writegrant.Pin(verified.Claims, writeauthority.PinByteSize); sizePin != "" && sizePin != itoa64(n) {
+			return nil, apperrors.Validation("actual file size does not match", map[string]any{"field": "byte_size"})
+		}
+	}
+	if intent.Status == "completed" {
+		if !writegrant.Present(ctx) {
+			existing, err := s.store.EvidenceByIntent(ctx, uploadID)
+			if err != nil {
+				return nil, err
+			}
+			return completeResult(existing), nil
+		}
+		evidence, err := s.store.CompleteIntent(ctx, uploadID, checksum, s.placement.StorageProvider, s.placement.BucketName)
+		if err != nil {
+			return nil, err
+		}
+		return completeResult(evidence), nil
 	}
 	if intent.Status != "uploaded" {
 		return nil, apperrors.Validation("upload content required before finalize", map[string]any{"status": intent.Status})

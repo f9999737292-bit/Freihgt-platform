@@ -617,8 +617,8 @@ func applyMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("no migrations in %s", dir)
 	}
 	last := filepath.Base(files[len(files)-1])
-	if !strings.HasPrefix(last, "000105_") {
-		return fmt.Errorf("migration head %s, want 000105", last)
+	if !strings.HasPrefix(last, "000108_") {
+		return fmt.Errorf("migration head %s, want 000108", last)
 	}
 	for _, file := range files {
 		content, readErr := os.ReadFile(file)
