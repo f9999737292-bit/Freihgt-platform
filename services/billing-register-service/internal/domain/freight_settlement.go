@@ -11,18 +11,18 @@ import (
 )
 
 const (
-	SettlementStatusDraft            = "DRAFT"
-	SettlementStatusUnderReview      = "UNDER_REVIEW"
-	SettlementStatusDisputed         = "DISPUTED"
-	SettlementStatusApproved         = "APPROVED"
-	SettlementStatusDocumentsReady   = "DOCUMENTS_READY"
-	SettlementStatusReadyForPayment  = "READY_FOR_PAYMENT"
-	SettlementStatusCancelled        = "CANCELLED"
+	SettlementStatusDraft           = "DRAFT"
+	SettlementStatusUnderReview     = "UNDER_REVIEW"
+	SettlementStatusDisputed        = "DISPUTED"
+	SettlementStatusApproved        = "APPROVED"
+	SettlementStatusDocumentsReady  = "DOCUMENTS_READY"
+	SettlementStatusReadyForPayment = "READY_FOR_PAYMENT"
+	SettlementStatusCancelled       = "CANCELLED"
 
 	SettlementActorCarrier = "CARRIER"
 	SettlementActorBuyer   = "BUYER"
 
-	ShipmentStatusDelivered          = "DELIVERED"
+	ShipmentStatusDelivered = "DELIVERED"
 )
 
 type FreightSettlement struct {
@@ -116,6 +116,14 @@ func ValidateSettlementAccess(settlement *FreightSettlement, actorCompanyID uuid
 	return nil
 }
 
+// SettlementDocumentaryProof reports whether the settlement write may pass the
+// existing POD boolean. Protected evidence is accepted only after the billing
+// POD gate has already admitted the shipment. A legacy document remains the
+// proof when that gate has not admitted execution-bound evidence.
+func SettlementDocumentaryProof(legacyPOD, protectedEvidenceAccepted bool) bool {
+	return legacyPOD || protectedEvidenceAccepted
+}
+
 func ValidateShipmentEligibleForSettlement(status string, hasPOD bool) error {
 	switch status {
 	case ShipmentStatusDelivered, ShipmentStatusReadyForBilling, ShipmentStatusDocumentsCompleted:
@@ -143,7 +151,7 @@ func ValidateSettlementTransition(from, to string) error {
 		},
 		SettlementStatusDisputed: {
 			SettlementStatusUnderReview: {},
-			SettlementStatusApproved:  {},
+			SettlementStatusApproved:    {},
 		},
 		SettlementStatusApproved: {
 			SettlementStatusDocumentsReady: {},

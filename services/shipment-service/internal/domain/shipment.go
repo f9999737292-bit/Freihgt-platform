@@ -88,6 +88,18 @@ var manualStatusTransitions = map[string][]string{
 	ShipmentStatusIncludedInBillingRegister: {ShipmentStatusFinanciallyClosed},
 }
 
+// ProtectedFinancialStatus reports the shipment transitions that require completed POD evidence
+// when the protected flow is enabled and the shipment has execution-bound DELIVERY actions.
+// DELIVERY_CONFIRMED stays an operational transition.
+func ProtectedFinancialStatus(status string) bool {
+	switch status {
+	case ShipmentStatusDocumentsCompleted, ShipmentStatusReadyForBilling, ShipmentStatusIncludedInBillingRegister, ShipmentStatusFinanciallyClosed:
+		return true
+	default:
+		return false
+	}
+}
+
 type Shipment struct {
 	ID                    uuid.UUID
 	TenantID              uuid.UUID

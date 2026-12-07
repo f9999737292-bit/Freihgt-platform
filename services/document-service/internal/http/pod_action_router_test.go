@@ -19,7 +19,7 @@ import (
 func TestActionEvidenceRouteRequiresInternalAuth(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := service.NewPODActionEvidenceService(routerActionStore{}, nil, 1024, service.ActionObjectPlacement{StorageProvider: "local"})
-	router := NewRouter(log, nil, nil, nil, nil, nil, nil, nil, svc, internalauth.Config{Token: "dedicated-shipment-token", Environment: "test"})
+	router := NewRouter(log, nil, nil, nil, nil, nil, nil, nil, svc, internalauth.Config{Token: "dedicated-shipment-token", Environment: "test"}, nil)
 	req := httptest.NewRequest(http.MethodGet, "/internal/v1/pod-action-evidence/"+uuid.NewString()+"/"+uuid.NewString()+"/"+uuid.NewString(), nil)
 	req.Header.Set("X-Tenant-ID", uuid.NewString())
 	rec := httptest.NewRecorder()
@@ -32,7 +32,7 @@ func TestActionEvidenceRouteRequiresInternalAuth(t *testing.T) {
 func TestActionEvidenceRouteFailClosedWithoutDedicatedToken(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := service.NewPODActionEvidenceService(routerActionStore{}, nil, 1024, service.ActionObjectPlacement{StorageProvider: "local"})
-	router := NewRouter(log, nil, nil, nil, nil, nil, nil, nil, svc, internalauth.Config{Environment: "test"})
+	router := NewRouter(log, nil, nil, nil, nil, nil, nil, nil, svc, internalauth.Config{Environment: "test"}, nil)
 	req := httptest.NewRequest(http.MethodPost, "/internal/v1/pod-action-evidence/upload-intents", nil)
 	req.Header.Set(internalauth.HeaderName, "generic-internal-service-token")
 	req.Header.Set("X-Internal-Service-Name", "shipment-service")
@@ -46,7 +46,7 @@ func TestActionEvidenceRouteFailClosedWithoutDedicatedToken(t *testing.T) {
 func TestActionEvidenceRouteBindsDedicatedCredentialToCallerName(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := service.NewPODActionEvidenceService(routerActionStore{}, nil, 1024, service.ActionObjectPlacement{StorageProvider: "local"})
-	router := NewRouter(log, nil, nil, nil, nil, nil, nil, nil, svc, internalauth.Config{Token: "dedicated-shipment-token", Environment: "test"})
+	router := NewRouter(log, nil, nil, nil, nil, nil, nil, nil, svc, internalauth.Config{Token: "dedicated-shipment-token", Environment: "test"}, nil)
 
 	spoof := httptest.NewRequest(http.MethodPost, "/internal/v1/pod-action-evidence/upload-intents", nil)
 	spoof.Header.Set(internalauth.HeaderName, "generic-internal-service-token")

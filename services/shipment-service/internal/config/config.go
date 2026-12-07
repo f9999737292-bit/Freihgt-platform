@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freight-platform/shipment-service/internal/podauthority"
 	"github.com/google/uuid"
 )
 
@@ -25,6 +26,9 @@ type Config struct {
 	ShipmentRelationshipServiceToken     string
 	CompanyRelationshipRevalidationToken string
 	RelationshipActivationEnabled        bool
+	WriteAuthoritySigningKID             string
+	WriteAuthoritySigningKeyPEM          string
+	PODProtectedFlowEnabled              bool
 	Notification                         NotificationConfig
 	FCM                                  FCMConfig
 }
@@ -99,6 +103,9 @@ func Load() (Config, error) {
 		ShipmentRelationshipServiceToken:     strings.TrimSpace(os.Getenv("SHIPMENT_RELATIONSHIP_SERVICE_TOKEN")),
 		CompanyRelationshipRevalidationToken: strings.TrimSpace(os.Getenv("COMPANY_RELATIONSHIP_REVALIDATION_TOKEN")),
 		RelationshipActivationEnabled:        parseBool(getEnv("TMS_RELATIONSHIP_ACTIVATION_ENABLED", "false")),
+		WriteAuthoritySigningKID:             strings.TrimSpace(os.Getenv("SHIPMENT_WRITE_AUTHORITY_SIGNING_KID")),
+		WriteAuthoritySigningKeyPEM:          os.Getenv("SHIPMENT_WRITE_AUTHORITY_SIGNING_KEY_PEM"),
+		PODProtectedFlowEnabled:              parseBool(os.Getenv("SHIPMENT_POD_PROTECTED_FLOW_ENABLED")),
 		Notification:                         notification,
 		FCM: FCMConfig{
 			ProjectID:   strings.TrimSpace(os.Getenv("FCM_PROJECT_ID")),
@@ -110,6 +117,9 @@ func Load() (Config, error) {
 	}
 	if cfg.AnalyticsSourceCallerToken == "" || cfg.AnalyticsSourceCallerToken == cfg.InternalServiceToken {
 		return Config{}, fmt.Errorf("ANALYTICS_SOURCE_CALLER_TOKEN must be set and distinct from INTERNAL_SERVICE_TOKEN")
+	}
+	if _, err := podauthority.NewIssuerFromPEM(cfg.WriteAuthoritySigningKID, cfg.WriteAuthoritySigningKeyPEM); err != nil {
+		return Config{}, fmt.Errorf("SHIPMENT_WRITE_AUTHORITY_SIGNING_KEY_PEM is invalid")
 	}
 	return cfg, nil
 }

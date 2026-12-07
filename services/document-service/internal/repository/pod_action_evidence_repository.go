@@ -12,6 +12,8 @@ import (
 
 	"github.com/freight-platform/document-service/internal/domain"
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/writegrant"
+	"github.com/freight-platform/shared-go/writeauthority"
 )
 
 type PODActionEvidenceRepository struct {
@@ -50,11 +52,27 @@ func (r *PODActionEvidenceRepository) LoadIntent(ctx context.Context, uploadID u
 }
 
 func (r *PODActionEvidenceRepository) InsertIntent(ctx context.Context, in domain.PODActionIntent) (domain.PODActionIntent, error) {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return domain.PODActionIntent{}, apperrors.Forbidden("document write authority is unavailable")
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return domain.PODActionIntent{}, mapDBError(err)
 	}
 	defer tx.Rollback(ctx)
+	if writegrant.Present(ctx) {
+		verified, _ := writegrant.From(ctx)
+		if verified.Claims.Operation != writeauthority.OpPODActionIntent {
+			return domain.PODActionIntent{}, apperrors.Forbidden("document write operation is not authorized")
+		}
+		replay, err := writegrant.Spend(ctx, tx)
+		if err != nil {
+			return domain.PODActionIntent{}, mapGrantErr(err)
+		}
+		if replay {
+			return domain.PODActionIntent{}, apperrors.Conflict("write grant already spent", nil)
+		}
+	}
 
 	shipmentType := domain.RelatedEntityTypeShipment
 	if _, err := tx.Exec(ctx, `
@@ -123,6 +141,12 @@ func (r *PODActionEvidenceRepository) RotateUploadToken(ctx context.Context, upl
 }
 
 func (r *PODActionEvidenceRepository) MarkIntentUploaded(ctx context.Context, uploadID uuid.UUID, size int64) error {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return apperrors.Forbidden("document write authority is unavailable")
+	}
+	if writegrant.Present(ctx) {
+		return r.markUploadedWithGrant(ctx, uploadID, size)
+	}
 	tag, err := r.pool.Exec(ctx, `
 		UPDATE documents.pod_delivery_action_upload_intent
 		SET status = 'uploaded', byte_size = $2
@@ -150,6 +174,9 @@ func (r *PODActionEvidenceRepository) EvidenceByIntent(ctx context.Context, uplo
 // CompleteIntent inserts the file row, the immutable evidence binding, and the completed
 // intent status in one database transaction. A completed intent returns the existing binding.
 func (r *PODActionEvidenceRepository) CompleteIntent(ctx context.Context, uploadID uuid.UUID, checksum, storageProvider string, bucketName *string) (*domain.PODActionEvidence, error) {
+	if writegrant.Protected(ctx) && !writegrant.Present(ctx) {
+		return nil, apperrors.Forbidden("document write authority is unavailable")
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, mapDBError(err)
@@ -170,6 +197,9 @@ func (r *PODActionEvidenceRepository) CompleteIntent(ctx context.Context, upload
 		}
 		if err != nil {
 			return nil, mapDBError(err)
+		}
+		if _, err := spendPOD(ctx, tx, writeauthority.OpPODActionComplete); err != nil {
+			return nil, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return nil, mapDBError(err)
@@ -201,6 +231,17 @@ func (r *PODActionEvidenceRepository) CompleteIntent(ctx context.Context, upload
 	}
 	if !versionOK {
 		return nil, apperrors.NotFound("document version not found")
+	}
+	replay, err := spendPOD(ctx, tx, writeauthority.OpPODActionComplete)
+	if err != nil {
+		return nil, err
+	}
+	if replay {
+		existing, err := scanActionEvidence(tx.QueryRow(ctx, actionEvidenceSelect+` WHERE upload_intent_id = $1`, uploadID))
+		if err != nil {
+			return nil, mapDBError(err)
+		}
+		return existing, nil
 	}
 
 	fileType := domain.FileTypeImage
@@ -362,4 +403,48 @@ func scanActionEvidence(row intentScanner) (*domain.PODActionEvidence, error) {
 		return nil, err
 	}
 	return &item, nil
+}
+
+func spendPOD(ctx context.Context, tx pgx.Tx, op writeauthority.Operation) (bool, error) {
+	if !writegrant.Present(ctx) {
+		if writegrant.Protected(ctx) {
+			return false, apperrors.Forbidden("document write authority is unavailable")
+		}
+		return false, nil
+	}
+	verified, _ := writegrant.From(ctx)
+	if verified.Claims.Operation != op {
+		return false, apperrors.Forbidden("document write operation is not authorized")
+	}
+	replay, err := writegrant.Spend(ctx, tx)
+	if err != nil {
+		return false, mapGrantErr(err)
+	}
+	return replay, nil
+}
+
+func (r *PODActionEvidenceRepository) markUploadedWithGrant(ctx context.Context, uploadID uuid.UUID, size int64) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return mapDBError(err)
+	}
+	defer tx.Rollback(ctx)
+	replay, err := spendPOD(ctx, tx, writeauthority.OpPODActionContent)
+	if err != nil {
+		return err
+	}
+	if replay {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE documents.pod_delivery_action_upload_intent
+		SET status = 'uploaded', byte_size = $2
+		WHERE id = $1 AND status IN ('pending', 'uploaded')`, uploadID, size)
+	if err != nil {
+		return mapDBError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return apperrors.Conflict("upload intent is not active", nil)
+	}
+	return tx.Commit(ctx)
 }
