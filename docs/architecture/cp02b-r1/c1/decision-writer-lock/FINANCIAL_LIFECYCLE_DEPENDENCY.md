@@ -52,4 +52,8 @@ Active revision change is `CreateSuccessorRevision`: it sets the old revision `S
 
 A later Controller task has to define business predicates for `READY_FOR_BILLING` and `FINANCIALLY_CLOSED` that include settlement, register, and payment, and that keep POD as one input. That task is blocked by the missing billing evidence reader, by this decision-writer lock, and by the revocation gap. It must not mark `FINANCIALLY_CLOSED` from a POD decision alone.
 
+## Future financial-close scope
+
+A later specification, separate from the decision writer, has to name the predicates for `DOCUMENTS_COMPLETED`, `READY_FOR_BILLING`, and `FINANCIALLY_CLOSED`: settlement state, register membership, payment, document status, the current decision, completed evidence, and the absence of an explicit revocation or supersession. `FINANCIALLY_CLOSED` stays more than a POD decision. That specification is not DWL-0.1B2 and does not change `allowedStatusTransitions`.
+
 `FINANCIAL_RUNTIME_READY=NO`.

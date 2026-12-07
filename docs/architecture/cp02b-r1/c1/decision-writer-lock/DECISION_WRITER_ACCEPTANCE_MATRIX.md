@@ -1,6 +1,8 @@
 # Decision writer acceptance matrix
 
-C-DWL-001 through C-DWL-025 are a future test specification. None of them is executed as runtime acceptance in this discovery. `C_DWL_001_025_MATRIX_DEFINED=YES`. `READY_FOR_IMPLEMENTATION=NO_PENDING_J_AND_CONTROLLER`.
+C-DWL-001 through C-DWL-045 are a future test specification. None of them is executed as runtime acceptance. `C_DWL_001_045_MATRIX_DEFINED=YES`. `READY_FOR_IMPLEMENTATION=NO_PENDING_CONTROLLER`.
+
+C-DWL-026 through C-DWL-035 are assigned by this freeze to the open design items from head `23abd927`. The repository and PR #432 contained no earlier list with those ids. C-DWL-036 through C-DWL-045 are the additional cases named by the freeze task.
 
 A local disposable PostgreSQL proof of lock compatibility is allowed later and would still not be runtime acceptance. This discovery did not run one. The lock matrix cites the official Table 13.3 instead.
 
@@ -32,4 +34,27 @@ A local disposable PostgreSQL proof of lock compatibility is allowed later and w
 | C-DWL-024 | The recheck-to-commit stale window is closed for the billing transaction | Architectural requirement. Billing does not run that transaction today |
 | C-DWL-025 | No financial effect is committed from this discovery | Docs only. Flags stay off |
 
-Passing C-DWL-007, C-DWL-008, C-DWL-009, C-DWL-015, C-DWL-019, C-DWL-021, and C-DWL-022 is partly already true of main. They stay in the future matrix so the implementation re-proves them after the trigger gains locks. This document does not record a test run for them.
+Passing C-DWL-007, C-DWL-008, C-DWL-009, C-DWL-015, C-DWL-019, C-DWL-021, and C-DWL-022 is partly already true of main. They stay in the future matrix so the implementation re-proves them after the writer function exists. This document does not record a test run for them.
+
+| ID | Future assertion | Not a pass |
+| --- | --- | --- |
+| C-DWL-026 | A new `KNOWN` decision is rejected when the locked revision is not `ACTIVE` | Decision C-002. The current trigger does not check `status` |
+| C-DWL-027 | The stored version is max plus one after the action lock. A caller-supplied version is not stored | Decision C-003 |
+| C-DWL-028 | An expected current version that is not the locked max rolls the transaction back | No expected-version column exists today |
+| C-DWL-029 | The same idempotency key and the same request hash return the stored command result | Uses `transport.transport_execution_commands`. Not wired to decisions |
+| C-DWL-030 | The same key with a different hash or a different command name is denied | Unique key is `(operating_tenant_id, idempotency_key)` |
+| C-DWL-031 | A second writer call in the same transaction is denied before it locks another action | Requires the proposed owner-only marker. A document rule is not this test |
+| C-DWL-032 | `40P01` aborts the transaction. The retry is a new transaction and does not double-insert | Specified. Not run |
+| C-DWL-033 | A billing path that already knows the register id locks that register before any execution | Current close helper can lock the register. IncludeInRegister does not start that way |
+| C-DWL-034 | IncludeInRegister does not update an existing register after it holds an execution lock | Current `ON CONFLICT DO UPDATE` can do that after recheck |
+| C-DWL-035 | A historical `UNKNOWN` row without a revision remains valid and is not rewritten | Allowed by `000098` lines 61–68 |
+| C-DWL-036 | The runtime login's direct `INSERT` is denied | Future privilege. `shipment_runtime` already lacks `INSERT` |
+| C-DWL-037 | A caller tenant that is not the locked execution tenant is denied with `POD_REQUIREMENT_WRITER_DENIED` | Not implemented |
+| C-DWL-038 | A caller company that is not `carrier_company_id` on the locked execution is denied with the same code | Not implemented |
+| C-DWL-039 | The login cannot `SET ROLE` to `freight` or `freight_migrations`, and cannot `ALTER` or disable triggers | The login does not exist |
+| C-DWL-040 | Several decisions are not written by several calls. The one allowed call locks execution, then revision, then action | B2 shape |
+| C-DWL-041 | Two transactions generating a version for one action serialize on the action lock and keep unique increasing versions | Unique key exists. The lock does not |
+| C-DWL-042 | An explicit revocation event prevents a new protected financial authorization | Event table does not exist |
+| C-DWL-043 | Superseded evidence is denied for a new protected write | Not stored |
+| C-DWL-044 | A settlement row keeps its historical evidence id after a later revocation or supersession | No such write exists to prove |
+| C-DWL-045 | The dedicated login still runs the authorized legacy shipment statements and fails the new denials | Login does not exist |

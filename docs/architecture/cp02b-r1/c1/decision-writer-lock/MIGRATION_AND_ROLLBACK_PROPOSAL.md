@@ -6,18 +6,23 @@
 
 ## Future UP
 
-Replace `transport.validate_pod_requirement_decision_insert` so the existing `BEFORE INSERT` trigger, still for each row and still not `SECURITY DEFINER`:
+Decision C-001 replaces the earlier plan to grant `INSERT` to `shipment_runtime` and to put the lock only in the invoker trigger. The future UP, still unnumbered, does this instead:
 
-1. Loads the action, stop, and revision as it does now.
-2. Locks the execution `FOR SHARE` by `(id, operating_tenant_id)` before it locks the action.
-3. Locks the revision `FOR SHARE` when `execution_revision_id` is not null.
-4. Locks the action `FOR NO KEY UPDATE`.
-5. Re-reads those rows in new statements and then runs the current mismatch checks.
-6. For `KNOWN`, rejects a revision whose `status` is not `ACTIVE`.
-7. Rejects `decision_version` unless it equals one plus the max version already committed or inserted in this transaction for that tenant and action.
-8. Keeps the update and delete immutability triggers.
+Create `transport.insert_pod_requirement_decision` as `SECURITY DEFINER`, owned by `freight_migrations`, with `search_path = pg_catalog`, fully qualified names, and no dynamic SQL. `REVOKE ALL` from `PUBLIC`. `GRANT EXECUTE` only to the dedicated shipment login. Do not grant `INSERT` to that login or to `shipment_runtime`. Grant `INSERT` on the decision table to `freight_migrations` only if the security review accepts that owner privilege. Add the owner-only transaction-marker table in the same migration. Keep `transport.validate_pod_requirement_decision_insert` as the structural check, and extend it so a session that still has `INSERT` also takes the execution, revision, and action locks before the existing checks. Do not mark that trigger `ENABLE ALWAYS`.
 
-In the same migration, `GRANT INSERT` on `transport.transport_execution_pod_requirement_decisions` to `shipment_runtime` only. No `INSERT` for `document_runtime`, `company_runtime`, or a billing login. No `EXECUTE` change for `transport.pod_completed_delivery_evidence_exists`. No new role. No `ENABLE ALWAYS` in this first cut, because that would also fire under replication and is a separate operator decision.
+The function body, still not created:
+
+1. Inserts the owner-only transaction marker and stops if this transaction already has one.
+2. Loads the action, stop, and revision.
+3. Locks the execution `FOR SHARE` by `(id, operating_tenant_id)` before it locks the action.
+4. Locks the revision `FOR SHARE` when `execution_revision_id` is not null.
+5. Locks the action `FOR NO KEY UPDATE`.
+6. Re-reads those rows in new statements and then runs the current mismatch checks.
+7. For `KNOWN`, rejects a revision whose `status` is not `ACTIVE`.
+8. Inserts `decision_version` equal to one plus the max version already committed for that tenant and action.
+9. Leaves the update and delete immutability triggers in place.
+
+No `INSERT` for `document_runtime`, `company_runtime`, the billing login, or the shipment login. No `EXECUTE` change for `transport.pod_completed_delivery_evidence_exists`. No `ENABLE ALWAYS`. The dedicated login itself is DWL-0.1B1 and is not created by the writer migration.
 
 Do not `ALTER OWNER` of the function to `shipment_runtime`.
 
@@ -27,16 +32,16 @@ The change is `CREATE OR REPLACE FUNCTION`. It does not rewrite the table and do
 
 ## Future DOWN
 
-Restore the function body that `000098` installed: the same checks, without the lock and re-read statements, without the active-revision check, and without the `max + 1` check. `REVOKE INSERT` on the decision table from `shipment_runtime`. Leave the immutability triggers in place.
+Drop `transport.insert_pod_requirement_decision` and the transaction-marker table. `REVOKE INSERT` on the decision table from `freight_migrations` if UP granted it. Restore `transport.validate_pod_requirement_decision_insert` to the `000098` body. Leave the immutability triggers in place.
 
 DOWN is safe only while no application depends on the action lock. Agent G must not enable the billing reader until UP is applied, and must disable that reader before DOWN.
 
 ## UP-DOWN-UP
 
 1. Apply UP on a disposable database.
-2. As `shipment_runtime`, insert one valid decision and observe the wait against a concurrent `FOR SHARE` on the action.
-3. Apply DOWN. Confirm `shipment_runtime` insert fails with insufficient privilege and the function no longer locks.
-4. Apply UP again. Repeat the single-row insert.
+2. As the dedicated login, `EXECUTE` one valid decision and observe the wait against a concurrent `FOR SHARE` on the action. Confirm direct `INSERT` fails.
+3. Apply DOWN. Confirm `EXECUTE` fails because the function is gone, and direct `INSERT` still fails.
+4. Apply UP again. Repeat the single-call insert.
 5. Confirm `000098` down still drops the trigger, the function, and the table, and that this new migration is ordered so its down runs before `000098` down.
 6. Confirm `000105` down does not need to revoke a privilege `000105` did not grant. The new migration owns the `INSERT` grant and its revoke.
 

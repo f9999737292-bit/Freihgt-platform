@@ -1,6 +1,10 @@
 # Agent G A2G2 dependency contract
 
-This is Agent C's contract for a future A2G2 0.1B2. It is not an implementation GO. PR #431 is not edited and is not the runtime contract. Where PR #431's unmerged note agrees, this document restates the rule against main `329a617ee2531c7312835ca2ed2d19efeee6ae14`.
+This is Agent C's contract for a future A2G2 0.1B2. It is not an implementation GO. PR #431 is not edited and is not the runtime contract.
+
+Historical read: head `c2d07cb3b616b52349cd858f342ed82339b5884d`. At the start of this freeze PR #431 was OPEN DRAFT at `9cfbaedfa94d4bb7a029838e6c276d093ab97531`. Before publication that pull request merged as `add9272dddc1b48115b5cc2341f6f0855b4c5bfb`. This branch was not resynced. Where the merged note agrees, this document restates the rule against the pre-merge main `329a617ee2531c7312835ca2ed2d19efeee6ae14`.
+
+Freeze additions: the writer is the restricted function, not an invoker trigger. The global order, including IncludeInRegister, is `GLOBAL_TRANSACTION_LOCK_ORDER.md`. B1, B2, and B3 line up with DWL stages in `IMPLEMENTATION_DECOMPOSITION.md`. B3 acceptance waits on explicit revocation. The billing reader still does not run until DWL-0.1B2 is migrated.
 
 ## Shared parent identity
 

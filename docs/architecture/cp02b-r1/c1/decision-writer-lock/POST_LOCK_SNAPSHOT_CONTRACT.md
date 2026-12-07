@@ -71,7 +71,7 @@ If the reader selected the decision before step 2, that result is stale. Recheck
 
 The execution `FOR UPDATE` already taken by shipment confirm (`transport_execution_command_repository.go` lines 75–80) makes a same-execution insert wait the whole command transaction. The decision read at line 540 is already a later statement. That path matches the fresh-read shape for the execution it locked. It does not implement the billing `FOR SHARE` reader, and it does not lock the revision.
 
-`transport.pod_completed_delivery_evidence_exists` is `VOLATILE` (`000108` lines 19–20). Volatility means the planner may re-execute it. It does not mean a read performed before a lock wait is refreshed. The future billing function must stay `VOLATILE` and must issue the decision `SELECT` after the lock statements return. This discovery does not create that function.
+`transport.pod_completed_delivery_evidence_exists` is `VOLATILE` (`000108` lines 19–20). Volatility means the planner may re-execute it. It does not mean a read performed before a lock wait is refreshed. The future billing authority function must stay `VOLATILE`, must lock execution, revision, and action `FOR SHARE` before any decision lookup, and must issue that lookup as the next statement. A join of the decision table inside the locking statement is not the lookup. This freeze does not create that function. The writer function uses the same split: lock, then a new statement for `MAX(decision_version)`.
 
 ## Reader commit ordering
 
