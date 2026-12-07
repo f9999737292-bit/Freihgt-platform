@@ -4,16 +4,15 @@ package repository
 
 import (
 	"context"
-	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/freight-platform/network-optimizer-service/internal/testpg"
 )
 
 func TestMigration000075UpDown(t *testing.T) {
@@ -60,34 +59,7 @@ func TestMigration000075UpDown(t *testing.T) {
 
 func startPostgres(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
-	port := pickPort(t)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(uint32(port)).
-		RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).
-		DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("bno_test").
-		Username("freight").Password("freight").
-		Version(embeddedpostgres.V16))
-	if err := pg.Start(); err != nil {
-		t.Fatalf("embedded postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	pool, err := pgxpool.New(ctx, fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/bno_test?sslmode=disable", port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
-func pickPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	return testpg.Open(t, ctx)
 }
 
 func mustRead(t *testing.T, name string) string {

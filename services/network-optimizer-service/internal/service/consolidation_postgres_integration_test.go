@@ -6,20 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freight-platform/network-optimizer-service/internal/domain"
 	"github.com/freight-platform/network-optimizer-service/internal/repository"
+	"github.com/freight-platform/network-optimizer-service/internal/testpg"
 )
 
 func TestNLO03B_089_099_PostgresPoolAndRunIntegrity(t *testing.T) {
@@ -319,27 +317,5 @@ func consolidationFK(err error) bool {
 
 func startConsolidationPostgres(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(uint32(port)).
-		RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).
-		DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("bno_test").
-		Username("freight").Password("freight").
-		Version(embeddedpostgres.V16))
-	if err := pg.Start(); err != nil {
-		t.Fatalf("embedded postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	pool, err := pgxpool.New(ctx, fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/bno_test?sslmode=disable", port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return testpg.Open(t, ctx)
 }
