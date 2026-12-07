@@ -55,6 +55,7 @@ class AuditPacket:
     reviewer: str
     verdict: str
     findings: tuple[AuditFinding, ...] = ()
+    approval: object | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,13 @@ class AuditGateway:
         self.ci_verified = False
         self.observed_head = observed_head
         self.journal = journal
+        self._verifier = None
+
+    def bind_trust(self, verifier: object) -> None:
+        """Install a synthetic or future verifier. The worker does not receive one."""
+        if self._verifier is not None or not hasattr(verifier, "decide"):
+            raise AuditError("trust_rejected")
+        self._verifier = verifier
 
     def submit(self, packet: AuditPacket) -> AuditDecision:
         if not _SHA.fullmatch(packet.commit_sha or ""):
@@ -126,7 +134,12 @@ class AuditGateway:
             return self._blocked(reason)
         if self.observed_head and packet.commit_sha != self.observed_head:
             return self._blocked("sha_mismatch")
-        return self._blocked("trust_boundary_absent")
+        if self._verifier is None:
+            return self._blocked("trust_boundary_absent")
+        decision = self._verifier.decide(packet, self.observed_head)
+        if not isinstance(decision, AuditDecision) or decision.merge_authorized or decision.paid_automation_enabled:
+            return self._blocked("trust_rejected")
+        return decision
 
     def packets(self) -> tuple[dict, ...]:
         try:
