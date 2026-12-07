@@ -48,6 +48,10 @@ The 0.1A text recommended extending the `BEFORE INSERT` trigger. Controller deci
 | `EXPLICIT_EVIDENCE_REVOCATION.md` | MED-001 design. No table is created |
 | `CANONICAL_FINDINGS_REGISTER.md` | MED-001, MED-002, LOW-001 |
 | `IMPLEMENTATION_DECOMPOSITION.md` | DWL-0.1B1 through DWL-0.1C, not authorized |
+| `SECURITY_DEFINER_TRUST_MODEL.md` | Session identity, effective role, and untrusted caller arguments |
+| `TRANSACTION_MARKER_TRUST_MODEL.md` | Why a GUC is not the second-call control |
+| `COMMAND_KEY_COMPATIBILITY.md` | Existing command key and the action-binding gap |
+| `REPLICATION_BOUNDARY.md` | Unknown replication configuration. `ENABLE ALWAYS` is not approved |
 | `DECISION_WRITER_ACCEPTANCE_MATRIX.md` | C-DWL-001 through C-DWL-045, not executed |
 | `MIGRATION_AND_ROLLBACK_PROPOSAL.md` | Future UP/DOWN, no file and no number |
 | `FINANCIAL_LIFECYCLE_DEPENDENCY.md` | Shipment status graph, not a closeout implementation |

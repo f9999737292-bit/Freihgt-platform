@@ -58,3 +58,11 @@ Passing C-DWL-007, C-DWL-008, C-DWL-009, C-DWL-015, C-DWL-019, C-DWL-021, and C-
 | C-DWL-043 | Superseded evidence is denied for a new protected write | Not stored |
 | C-DWL-044 | A settlement row keeps its historical evidence id after a later revocation or supersession | No such write exists to prove |
 | C-DWL-045 | The dedicated login still runs the authorized legacy shipment statements and fails the new denials | Login does not exist |
+| C-DWL-046 | A forged transaction marker, or a caller-supplied transaction id, does not authorize a second decision | Marker table does not exist. A GUC is not this test |
+| C-DWL-047 | Resetting a session variable inside the transaction does not clear the database marker | Same |
+| C-DWL-048 | A pooled connection does not carry the previous transaction's marker into the next checkout | Same |
+| C-DWL-049 | A role without `EXECUTE` cannot call the definer. `current_user` inside the function is not accepted as the caller | Function does not exist |
+| C-DWL-050 | A caller-supplied tenant or company that does not match the locked execution is denied | Not implemented |
+| C-DWL-051 | The same command key with a different payload does not insert a second decision | Command table does not store decisions |
+| C-DWL-052 | Two concurrent function calls for one action produce one increasing version sequence | Not implemented |
+| C-DWL-053 | After `40P01`, rollback leaves no decision, and one retry in a new transaction inserts once | Not implemented |
