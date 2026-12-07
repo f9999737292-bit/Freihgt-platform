@@ -40,10 +40,27 @@
 
 ## Recommended model: OPTION_B
 
+**Controller status:** `AUTH-C001` — accepted for **architecture review only**. Not implementation-authorized.
+
 A **database-owned scoped grant** row is the authorization context for protected PostgreSQL operations. Application services may *request issuance*; only a trusted issuer principal (or issuer path) may insert. Runtime service logins:
 
 - MAY read/consume according to policy,
-- MUST NOT create, modify, expand, change tenant/actor, extend expiry, reset consumption, or delete revocation.
+- MUST NOT create, modify, expand, change tenant/actor, extend expiry, reset consumption, or delete revocation (`AUTH-C002`).
+
+### Trusted issuer boundary (design gate)
+
+| Element | Requirement |
+| --- | --- |
+| TRUSTED_ISSUER_IDENTITY | Dedicated issuer — not runtime consumers |
+| ISSUER_AUTHENTICATION_SOURCE | Gateway/Identity verified attestation |
+| AUTHORITATIVE_MEMBERSHIP_SOURCE | Server membership APIs — **not** caller-supplied IDs alone |
+| GRANT_CREATION_AUTHORITY | Issuer-only |
+| GRANT_STORAGE_OWNER | Restricted NOLOGIN |
+| RUNTIME_CONSUMER_PRIVILEGES | Validate/consume only |
+| GRANT_REVOCATION_AUTHORITY | Issuer/dedicated revoke path |
+| ISSUER_COMPROMISE_BOUNDARY | Mint abuse until credential/key rotation; consumers cannot forge rows without issuer ACL; superuser out of scope |
+
+**Implementation blocker:** shared multi-service trusted issuer boundary is not yet proven on main.
 
 ### Grant fields (logical)
 

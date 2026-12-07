@@ -1,6 +1,8 @@
 # Authority acceptance matrix (future)
 
-All scenarios are **acceptance specifications only**. Not executed. `LOCAL_PROOFS_RUN=NO`. Disposable environment only if separately coordinated (Agent H owns local Docker).
+All scenarios are **acceptance specifications only**. Not executed. `ACCEPTANCE_MATRIX_TESTS_EXECUTED=NO`. Disposable environment only if separately coordinated (Agent H owns local Docker).
+
+**ACCEPTANCE_MATRIX_TOTAL=35** unique scenarios (AUTH-001..AUTH-035).
 
 | ID | Scenario | Expected |
 | --- | --- | --- |
@@ -29,15 +31,25 @@ All scenarios are **acceptance specifications only**. Not executed. `LOCAL_PROOF
 | AUTH-023 | System worker restricted scope | No arbitrary user ops |
 | AUTH-024 | Existing document grant compatibility | Document profile still works; no silent expand |
 | AUTH-025 | No unauthorized financial effect | Deny / zero financial side effect |
+| AUTH-026 | Trusted issuer cannot authorize forged membership | Deny without authoritative membership |
+| AUTH-027 | Runtime consumer cannot impersonate trusted issuer | Deny |
+| AUTH-028 | Grant revocation during lock wait | Reject post-lock if revoked |
+| AUTH-029 | SAVEPOINT rollback cannot preserve unauthorized protected effect | No retained unauthorized effect |
+| AUTH-030 | Grant cannot cross service audience | Deny (complements AUTH-004) |
+| AUTH-031 | Idempotent replay cannot authorize another operation | Deny cross-operation replay |
+| AUTH-032 | Outbox authority cannot impersonate arbitrary actor | Deny |
+| AUTH-033 | Document grant cannot authorize Billing or Shipment operation | Deny |
+| AUTH-034 | Migration owner privileges are excluded from runtime identities | Deny / absent from runtime |
+| AUTH-035 | Unknown transaction outcome does not permit duplicate financial effect | Idempotent safe; no double effect |
 
 ## Coverage mapping (design)
 
 | Area | IDs |
 | --- | --- |
-| Forgery / binding | 001–006 |
-| Lifecycle | 007–008, 021–022 |
-| Issuer / consumer ACL | 009–012 |
+| Forgery / binding | 001–006, 030 |
+| Lifecycle | 007–008, 021–022, 028 |
+| Issuer / consumer ACL | 009–012, 026–027 |
 | Direct SQL / enumeration | 013–014 |
-| Concurrency / txn / pool | 015–018 |
-| Identity isolation | 019, 023 |
-| Positive / compat / finance | 020, 024, 025 |
+| Concurrency / txn / pool / SAVEPOINT | 015–018, 029, 035 |
+| Identity isolation | 019, 023, 032, 034 |
+| Positive / compat / finance / non-expansion | 020, 024–025, 031, 033 |

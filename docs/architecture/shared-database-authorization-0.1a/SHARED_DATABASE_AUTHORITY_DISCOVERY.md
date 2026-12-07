@@ -34,15 +34,16 @@ Define one minimal shared contract for trusted authorization of protected Postgr
 
 ## Recommendation summary
 
-**Recommended model:** `OPTION_B` — database-owned scoped grant, with a trusted application issuer that may only *insert* grants, never expand or mint them from a compromised runtime consumer.
+**Architecture direction accepted:** `OPTION_B` — database-owned scoped grant (`AUTH-C001`), for architecture review only.  
+`IMPLEMENTATION_AUTHORIZED=NO`. `RUNTIME_ACTIVATION_AUTHORIZED=NO`.
 
-**Reuse:** Document WriteAuthorityGrant.v1 crypto/claims and the `write_grant_spent` / idempotency ledger patterns are the approved *application-edge* precedent (`OPTION_A` transport). They are not automatically sufficient as the sole database boundary for Decision Writer or Billing protected SQL.
+**Reuse:** Document WriteAuthorityGrant.v1 crypto/claims and the `write_grant_spent` / idempotency ledger patterns are the approved *application-edge* precedent (`OPTION_A` transport / Document profile). They are not automatically sufficient as the sole database boundary for Decision Writer or Billing protected SQL (`AUTH-C004`).
 
 **Reject as primary shared model:**
 
 - Pure `OPTION_A` alone for DB-enforced writers (forgery/TOCTOU and direct SQL remain).
 - Pure `OPTION_C` session binding alone (pool reuse and SET ROLE confused-deputy risk).
-- Claiming current SECURITY DEFINER argument-checked functions as a closed tenant boundary while `ARGUMENT_IDENTITY_RESIDUAL` remains open.
+- Claiming current SECURITY DEFINER argument-checked functions as a closed tenant boundary while `ARGUMENT_IDENTITY_RESIDUAL` remains open (`AUTH-C007`).
 
 ## Package index
 
@@ -56,18 +57,19 @@ Define one minimal shared contract for trusted authorization of protected Postgr
 | `IDENTITY_AND_PRIVILEGE_MATRIX.md` | Future dedicated identities |
 | `AGENT_B_C_G_DEPENDENCIES.md` | PR429 / PR432 / PR435 |
 | `IMPLEMENTATION_AND_ROLLBACK_PLAN.md` | Staged decomposition |
-| `AUTHORITY_ACCEPTANCE_MATRIX.md` | AUTH-001..025 |
+| `AUTHORITY_ACCEPTANCE_MATRIX.md` | AUTH-001..035 |
+| `CONTROLLER_DECISIONS_AND_IMPLEMENTATION_GATES.md` | AUTH-C001..011, review packages, blockers |
 
-## Immediate controller decisions required
+## Controller decisions recorded
 
-1. Accept or reject `OPTION_B` as the shared database authority model.
-2. Accept that Document Write Grant remains a *profile* of the shared model, not a silent expansion surface.
-3. Accept that Billing B1A restricted functions must not receive `EXECUTE` until argument-identity residual is closed by a scoped grant or an equivalent Controller-approved binding.
-4. Confirm whether Decision Writer C-001..C-007 remain the complete freeze set (C-008..C-011 not found on reference PR432 head `27f6c12c`).
-5. Confirm J identifiers: PR432 register uses `J-DWL-MED-001/002` (not `J-DWL-R2-MED-*` strings).
+See `CONTROLLER_DECISIONS_AND_IMPLEMENTATION_GATES.md` for AUTH-C001..AUTH-C011, C-008..C-011 future gates, and J-DWL-R2-MED verification (`UNVERIFIED_REFERENCE` for exact R2 ID strings on PR432).
+
+Reference heads verified: PR432 `591f4d69…`, PR435 `f3caccb0…`, main `5b157876…`.
 
 ## Status
 
+`ARCHITECTURE_DIRECTION_ACCEPTED=YES`  
 `READY_FOR_IMPLEMENTATION=NO`  
-`READY_FOR_CONTROLLER_PUBLICATION=` pending Controller GO for push/PR  
-`READY_FOR_J_REVIEW=` after Controller publication GO  
+`READY_FOR_RUNTIME_ACTIVATION=NO`  
+`READY_FOR_DEPENDENCY_REVIEWS=YES` (after Draft PR publication)  
+`READY_FOR_J_REVIEW=YES` (after Draft PR publication; AUTH-C011)  

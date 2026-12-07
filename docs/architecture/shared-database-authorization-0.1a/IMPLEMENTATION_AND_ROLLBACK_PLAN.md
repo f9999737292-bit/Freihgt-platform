@@ -1,87 +1,112 @@
 # Implementation and rollback plan (future)
 
-**IMPLEMENTATION_AUTHORIZED=NO.** No migration numbers reserved. Stages are logical only.
+**IMPLEMENTATION_AUTHORIZED=NO.** **RUNTIME_ACTIVATION_AUTHORIZED=NO.**  
+No migration numbers reserved. Stage names are a **proposed sequence only** — not started; no dates.
 
-## Stage 0 — Docs / Controller freeze (this package)
+Canonical Controller sequence (AUTH-0.1B … AUTH-0.4B) is also recorded in `CONTROLLER_DECISIONS_AND_IMPLEMENTATION_GATES.md`.
+
+## AUTH-0.1A — Discovery + Controller alignment (this package)
 
 | | |
 | --- | --- |
-| SCOPE | Shared authority contract discovery |
-| REQUIRED_FILES | This doc set under `docs/architecture/shared-database-authorization-0.1a/` |
+| SCOPE | Architecture docs; AUTH-C001..011; review packages |
+| REQUIRED_FILES | `docs/architecture/shared-database-authorization-0.1a/*` |
 | DEPENDENCIES | None |
 | REQUIRED_MIGRATION_SCOPE | None |
 | REQUIRED_TESTS | None |
-| REQUIRED_APPROVALS | Controller + J review |
-| ROLLBACK_ORDER | Delete/revert docs branch |
+| REQUIRED_APPROVALS | Controller publication; then B/C/G/J reviews |
+| ROLLBACK_ORDER | Revert docs PR |
 | ACTIVATION_BLOCKERS | N/A |
 
-## Stage 1 — Issuer foundation
+## AUTH-0.1B — Independent architecture acceptance and compatibility review
 
 | | |
 | --- | --- |
-| SCOPE | Trusted issuer API/path; actor attestation from Gateway/Identity; grant mint ACL |
-| REQUIRED_FILES | Issuer service modules; shared grant DTO; no product writers yet |
-| DEPENDENCIES | Stage 0 freeze; Identity/Gateway contracts |
-| REQUIRED_MIGRATION_SCOPE | Grant catalog schema only (future number TBD — **not reserved**) |
-| REQUIRED_TESTS | AUTH-009, AUTH-010, AUTH-011 |
-| REQUIRED_APPROVALS | Controller; security review |
-| ROLLBACK_ORDER | Disable issuer route → drop unused grant objects if unused |
-| ACTIVATION_BLOCKERS | No consumer EXECUTE; runtime mint denied |
+| SCOPE | Agent B/C/G/J reviews; architecture PASS only |
+| DEPENDENCIES | Draft PR of 0.1A; AUTH-C011 |
+| REQUIRED_MIGRATION_SCOPE | None |
+| REQUIRED_TESTS | None (review) |
+| REQUIRED_APPROVALS | J + Controller |
+| ACTIVATION_BLOCKERS | Any HIGH residual left open by J |
 
-## Stage 2 — Grant storage and validation
+## AUTH-0.2A — Trusted issuer foundation
 
 | | |
 | --- | --- |
-| SCOPE | Storage, revoke, spend, validation functions owned by restricted owner |
-| REQUIRED_FILES | Migrations (TBD); validation SQL; app client helpers |
-| DEPENDENCIES | Stage 1 |
-| REQUIRED_MIGRATION_SCOPE | Grant tables + constraints + revoke/spend |
-| REQUIRED_TESTS | AUTH-001..008, AUTH-012, AUTH-015..018, AUTH-021..022 |
+| SCOPE | Trusted issuer identity/path; membership-backed mint ACL |
+| DEPENDENCIES | AUTH-0.1B PASS; AUTH-C008 |
+| REQUIRED_MIGRATION_SCOPE | TBD later — **not reserved** |
+| REQUIRED_TESTS | AUTH-009..011, AUTH-026..027 |
 | REQUIRED_APPROVALS | Controller; J |
-| ROLLBACK_ORDER | Stop issuance → drain → revert migration if never activated |
-| ACTIVATION_BLOCKERS | Service integrations not yet wired |
+| ACTIVATION_BLOCKERS | Issuer compromise boundary incomplete |
 
-## Stage 3 — Dedicated identities
-
-| | |
-| --- | --- |
-| SCOPE | LOGIN splits; NOLOGIN owners; pool boundaries; secret isolation |
-| REQUIRED_FILES | Role migrations (TBD); deploy secrets plumbing |
-| DEPENDENCIES | Stage 2 design; ops readiness |
-| REQUIRED_MIGRATION_SCOPE | Roles/grants minimized |
-| REQUIRED_TESTS | AUTH-013, AUTH-019, AUTH-023 |
-| REQUIRED_APPROVALS | Controller; ops |
-| ROLLBACK_ORDER | Re-point pools carefully; never share freight fallback |
-| ACTIVATION_BLOCKERS | Credential rotation plan |
-
-## Stage 4 — Service-specific integrations
+## AUTH-0.2B — Scoped grant storage and validation
 
 | | |
 | --- | --- |
-| SCOPE | Profiles: Document (compat), Decision Writer, Billing read/write, Outbox |
-| REQUIRED_FILES | Per-service glue; restricted entrypoints |
-| DEPENDENCIES | Stages 1–3; Agent B/C/G readiness |
-| REQUIRED_MIGRATION_SCOPE | Per-entrypoint only as approved |
-| REQUIRED_TESTS | AUTH-005, AUTH-006, AUTH-014, AUTH-020, AUTH-024, AUTH-025 + service suites |
-| REQUIRED_APPROVALS | Per-service Controller gate |
-| ROLLBACK_ORDER | Disable entrypoints → revoke EXECUTE → leave grants inert |
-| ACTIVATION_BLOCKERS | GRANT-018/019/020 closure plan for Document; B1A residual; DWL decisions |
+| SCOPE | Grant tables, revoke, validate; owner NOLOGIN |
+| DEPENDENCIES | AUTH-0.2A |
+| REQUIRED_TESTS | AUTH-001..008, AUTH-012, AUTH-030, AUTH-033 |
+| ACTIVATION_BLOCKERS | No service EXECUTE yet |
 
-## Stage 5 — Independent acceptance
+## AUTH-0.2C — Transaction, replay and revocation safety
 
 | | |
 | --- | --- |
-| SCOPE | AUTH-001..025 in disposable env; CI gates |
-| REQUIRED_FILES | Test harness; evidence packs |
-| DEPENDENCIES | Stage 4 behind feature flags |
-| REQUIRED_MIGRATION_SCOPE | None new ideally |
-| REQUIRED_TESTS | Full AUTH matrix |
-| REQUIRED_APPROVALS | Controller sign-off |
-| ROLLBACK_ORDER | Feature flag off |
-| ACTIVATION_BLOCKERS | Local Docker coordination with Agent H; no staging/prod without auth |
+| SCOPE | Post-lock revalidation; SAVEPOINT; concurrent consume; unknown outcome |
+| DEPENDENCIES | AUTH-0.2B; C-009/C-010 gates |
+| REQUIRED_TESTS | AUTH-015..018, AUTH-021..022, AUTH-028..029, AUTH-031, AUTH-035 |
+| ACTIVATION_BLOCKERS | SAVEPOINT safety proof not yet executed |
 
-## Separation reminder
+## AUTH-0.3A — Dedicated database identities
 
-Issuer foundation → Grant storage/validation → Dedicated identities → Service integrations → Independent acceptance.
+| | |
+| --- | --- |
+| SCOPE | Shipment/Billing/Outbox/Document/Issuer LOGINs; NOLOGIN owners |
+| DEPENDENCIES | AUTH-0.2C; AUTH-C005 |
+| REQUIRED_TESTS | AUTH-013, AUTH-019, AUTH-023, AUTH-032, AUTH-034 |
+| ACTIVATION_BLOCKERS | Shared freight fallback must remain denied |
 
-Do **not** activate write authority or financial runtime in discovery.
+## AUTH-0.3B — Shipment restricted decision writer integration
+
+| | |
+| --- | --- |
+| SCOPE | PROFILE_SHIPMENT_DECISION_WRITER + C-001..011 |
+| DEPENDENCIES | AUTH-0.3A; Agent C review |
+| ACTIVATION_BLOCKERS | Confused-deputy residual; writer not authorized yet |
+
+## AUTH-0.3C — Billing restricted authority integration
+
+| | |
+| --- | --- |
+| SCOPE | Billing read/write profiles; Q-XS families; B1B-3 |
+| DEPENDENCIES | AUTH-0.3A; AUTH-C009/C010; Agent G; B1B-1 may proceed independently |
+| ACTIVATION_BLOCKERS | No unauthorized EXECUTE; financial activation separate GO |
+
+## AUTH-0.3D — Document profile compatibility and integration
+
+| | |
+| --- | --- |
+| SCOPE | Document profile only; no expansion |
+| DEPENDENCIES | AUTH-0.2B+; Agent B; GRANT-018/019/020 plan |
+| REQUIRED_TESTS | AUTH-024, AUTH-033 |
+| ACTIVATION_BLOCKERS | Write authority runtime remains fail-closed without separate GO |
+
+## AUTH-0.4A — Cross-service security acceptance
+
+| | |
+| --- | --- |
+| SCOPE | AUTH-001..035 in disposable env |
+| DEPENDENCIES | AUTH-0.3* behind flags |
+| REQUIRED_TESTS | Full matrix |
+| ACTIVATION_BLOCKERS | Agent H Docker coordination |
+
+## AUTH-0.4B — Controlled inactive runtime integration
+
+| | |
+| --- | --- |
+| SCOPE | Wire inactive paths; flags off |
+| DEPENDENCIES | AUTH-0.4A PASS |
+| ACTIVATION_BLOCKERS | `RUNTIME_ACTIVATION_AUTHORIZED` remains NO until separate Controller GO |
+
+Do **not** activate write authority or financial runtime from this documentation track.

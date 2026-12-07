@@ -51,6 +51,17 @@ Issue (trusted issuer)
 - **Reads:** may use txn-bound multi-statement validity without permanent spend, or short-lived multi-use; still fail closed on expiry/revocation/audience.
 - **Workers:** idempotent message processing; system scope does not inherit human grants.
 
+## SAVEPOINT, deadlock, unknown outcome
+
+| Topic | Requirement |
+| --- | --- |
+| SAVEPOINT rollback | Must not preserve an unauthorized protected effect (AUTH-029); proof required before writer activation |
+| Deadlock retry | Retry must re-run full post-lock grant validation — not reuse a stale pre-lock decision |
+| Unknown transaction outcome | Client uses idempotency; must not mint a broader grant; no duplicate financial effect (AUTH-035) |
+| Action-bound idempotency | Required for Decision Writer path (Controller C-010); exact J-DWL-R2-MED-003 string is `UNVERIFIED_REFERENCE` on PR432 |
+
+**Not claimed:** these transaction semantics are proven by practical tests in this docs stage.
+
 ## Connection pool reuse
 
 Ambient session state must not carry prior tenant/actor authority across checkouts. Grant identity is passed **per operation** (grant_id / spend token), not left in session GUCs as authority.

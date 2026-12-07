@@ -1,6 +1,8 @@
 # Dedicated identity and privilege matrix (future)
 
-**DOCS ONLY.** No roles or credentials are created in this stage.
+**DOCS ONLY.** No roles or credentials are created in this stage.  
+Controller gate: `AUTH-C005` dedicated Billing/Shipment/Outbox identities required.  
+`IMPLEMENTATION_AUTHORIZED=NO`.
 
 | Identity | LOGIN | Memberships (min) | Minimum privileges | Forbidden | Credential isolation | Pool boundary | Process isolation |
 | --- | --- | --- | --- | --- | --- | --- | --- |
