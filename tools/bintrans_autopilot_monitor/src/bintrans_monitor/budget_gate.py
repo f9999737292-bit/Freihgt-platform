@@ -73,6 +73,7 @@ class DispatchRequest:
     paid_ai_calls: int = 0
     run_attempt: int = 1
     campaign_id: str = ""
+    provider_billed: bool = False
 
 
 @dataclass(frozen=True)
@@ -234,6 +235,8 @@ class BudgetGate:
         _sha(request.expected_sha)
         if request.paid_ai_calls != 0 or isinstance(request.paid_ai_calls, bool):
             raise BudgetDeny("paid_ai_denied")
+        if request.provider_billed is True:
+            raise BudgetDeny("provider_cap_unproven")
         if request.run_attempt != 1:
             raise BudgetDeny("automatic_retry_denied")
         with _tx(self._conn):
@@ -271,6 +274,8 @@ class BudgetGate:
         before_adapter=None,
         binding: object | None = None,
     ) -> DispatchOutcome:
+        if request.provider_billed is True:
+            raise BudgetDeny("provider_cap_unproven")
         row = self._require(request.dispatch_id)
         if row["status"] != "RESERVED":
             raise BudgetDeny("invalid_transition")
@@ -284,6 +289,9 @@ class BudgetGate:
         if row["status"] == "CANCELLED_BEFORE_DISPATCH":
             code = "stop_unknown" if self._read_stop() == "unknown" else "emergency_stop"
             raise BudgetDeny(code)
+        # Linearization point: adapter.dispatch. For GitHubDispatchAdapter that
+        # is the workflow_dispatch POST. A STOP observed after this call returns
+        # cannot prove the provider did not accept the request.
         try:
             result = adapter.dispatch(request, binding)
         except DispatchNotSent as exc:
