@@ -87,12 +87,12 @@ Create grant; Modify grant; Expand scope; Change tenant; Change actor; Extend ex
 
 ### Relationship to Document Write Grant
 
-Document WriteAuthorityGrant.v1 remains the HTTP capability. A later implementation stage may:
+Document WriteAuthorityGrant.v1 remains the HTTP capability / **Document profile only** (`AUTH-C004`).  
+`WRITE_GRANT_SPENT_IS_SHARED_SCOPED_GRANT=NO`. Document JWT is not a universal grant.
 
-1. Keep verifying the JWT at the document edge, and
-2. Record a matching database-owned grant spend (already partially true via `write_grant_spent`),
+A later implementation stage may keep verifying the JWT at the document edge and using `write_grant_spent` without auto-expanding Document operations to Billing/Shipment writers.
 
-without auto-expanding Document operations to Billing/Shipment writers.
+**External object storage:** PostgreSQL transaction rollback does not prove object-storage mutation rollback; Document profile requires separate recovery/idempotency for external effects.
 
 ### Non-universal privileged functions
 

@@ -16,15 +16,18 @@ DISCOVERY_ACCEPTED=YES
 
 `CONTROLLER_DECISION=OPTION_B_ACCEPTED_FOR_ARCHITECTURE_REVIEW_ONLY`
 
-## Reference heads (verified this stage)
+## Reference heads
 
-| Reference | Verified value | Status |
+| Reference | Value | Notes |
 | --- | --- | --- |
-| `origin/main` | `5b157876ca0df226d45b078c2774af890c5d1261` | Matches expected |
-| PR432 | OPEN draft; head `591f4d6943b28d8e9174213ed23ed21a8e6d9ad2` | Matches Controller reference |
-| PR435 | OPEN draft; head `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` | Matches Controller reference |
+| PR436 remediation base | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` | Prior published HEAD |
+| `origin/main` (at R1) | `3526c788ce0087a02b6f3dd6307e81e5b202a6d1` | PR437 merge recorded; **H acceptance pending** |
+| PREVIOUS_MAIN | `5f777a1d01b91a563bd162c6b5df305113858dc1` | Pre-PR437 |
+| PR435 PREVIOUS_REFERENCE | `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` | Superseded citation |
+| PR435 REVIEWED_REFERENCE | `229e75e86300b646b70212609ab4238ec26e6889` | Agent G review head; seven B1A docs byte-identical vs previous |
 | Migration head | `000108` | Unchanged |
-| E2E schema pin | `108` (`tests/bintrans-e2e-transport-flow/stand_guard.go`) | Unchanged |
+| E2E schema pin | `108` | Unchanged |
+| Resync of PR436 onto new main | **NOT performed** | Controller: no automatic resync |
 
 ## AUTH-C001..AUTH-C011 (Controller architecture decisions)
 
@@ -54,16 +57,21 @@ PR432 at `591f4d69` publishes **`CONTROLLER_DECISIONS_C_001_C_007.md` only**.
 | C-010 | `ACTION_BOUND_IDEMPOTENCY_REQUIRED` | Controller-external future gate; **not in PR432 decision file** |
 | C-011 | `CONFUSED_DEPUTY_RESIDUAL_NOT_ACCEPTED` | Controller-external future gate; **not in PR432 decision file** |
 
-### J-DWL-R2-MED reference verification
+### J-DWL-R2-MED canonical mapping (Agent C confirmed)
 
-| Controller ID | Intended topic | Repo evidence at PR432 head | Verdict |
-| --- | --- | --- | --- |
-| J-DWL-R2-MED-001 | SAVEPOINT transaction safety proof | Exact string **not found** in repository search; PR432 register uses `J-DWL-MED-001` (explicit revocation gap) | `UNVERIFIED_REFERENCE` for R2 ID string |
-| J-DWL-R2-MED-002 | Restricted function owner | Exact string **not found**; PR432 has `J-DWL-MED-002` and SECURITY DEFINER owner discussion | `UNVERIFIED_REFERENCE` for R2 ID string |
-| J-DWL-R2-MED-003 | Action-bound command idempotency | Exact string **not found** | `UNVERIFIED_REFERENCE` |
+Mapping source: Agent C DWL compatibility report citing Agent J R2 on `27f6c12c` (exact R2 ID strings still absent from git search).
 
-Published PR432 findings IDs observed: `J-DWL-MED-001`, `J-DWL-MED-002`, `J-DWL-LOW-001`.  
-Treat Controller R2 IDs as **external review vocabulary** until J/Controller publish a mapping file. Requirements themselves (SAVEPOINT proof, restricted owner, action-bound idempotency, confused-deputy rejection) remain **future gates**.
+| ID | Canonical meaning |
+| --- | --- |
+| J-DWL-R2-MED-001 | SAVEPOINT_MARKER_ROLLBACK |
+| J-DWL-R2-MED-002 | FREIGHT_MIGRATIONS_OWNER |
+| J-DWL-R2-MED-003 | ACTION_BINDING |
+| J-DWL-R2-LOW-001 | MARKER_RETENTION |
+| J-DWL-R2-LOW-002 | ACCEPTANCE_MATRIX_TRACEABILITY |
+
+Do not swap with `J-DWL-MED-001/002` (revocation / multi-row). `J-B1A-MED-003` remains open.
+
+R1 design remediation: `CONSOLIDATED_FINDINGS_REGISTER.md`, lock graph, profiles, DWL addendum draft.
 
 ## Document Grant non-expansion (AUTH-C004)
 
@@ -104,17 +112,17 @@ Not accepted as sufficient: single pre-transaction check; session GUC as authori
 Confirmed separate future identities: Shipment runtime LOGIN; Billing runtime LOGIN; Billing outbox worker LOGIN; Document runtime; Trusted grant issuer; Restricted POD writer NOLOGIN owner; Restricted Billing Authority NOLOGIN owner; Migration administrator.  
 Rules: minimal privileges; forbidden SUPERUSER/BYPASSRLS/unauthorized SET ROLE; no shared freight fallback; credential + pool + process isolation. **No roles created.**
 
-## Billing compatibility (PR435 `f3caccb0`)
+## Billing compatibility (PR435 REVIEWED_REFERENCE `229e75e8`)
 
 | Track | Shared-grant stance |
 | --- | --- |
-| B1B-1 predicate remediation | Independent (AUTH-C010) |
+| B1B-1 predicate remediation | Independent (AUTH-C010); `B1B1_IMPLEMENTATION_AUTHORIZED=NO` |
 | B1B-2 dedicated identity foundation | Required (AUTH-C005) |
-| B1B-3 shared grant dependency | Depends on AUTH-0.2* after J acceptance |
-| B1C outbox isolation | Required; PROFILE_OUTBOX_SYSTEM_WORKER |
-| Q-XS-01..11 | Family-scoped authority; no broad cross-schema SELECT; no unauthorized EXECUTE (AUTH-C009) |
+| B1B-3 shared grant dependency | Depends on AUTH-0.2* after J + lock-order acceptance |
+| B1C outbox isolation | Required; claim vs per-message authority split; separate process |
+| Q-XS-01..11 | Family-scoped; buyer/carrier scopes; EXECUTE-only; no 000108 EXECUTE |
 
-PR435 not modified. Prior Billing findings remain open.
+PR435 not modified. Prior Billing findings remain open. See `BILLING_ACCEPTANCE_SPECS_B1_036_050.md` (draft only).
 
 ## Proposed implementation sequence (names only; not started)
 
