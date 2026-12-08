@@ -173,8 +173,9 @@ No migration numbers reserved. No implementation dates.
 | Reference documents | This file; `TRANSACTION_AND_REPLAY_CONTRACT.md`; `SERVICE_AUTHORITY_PROFILES.md` (SHIPMENT_DECISION_WRITER); PR432 docs at `591f4d69` |
 | Reference HEAD | PR432 `591f4d6943b28d8e9174213ed23ed21a8e6d9ad2` |
 | Required decisions | AUTH-C001/003/006/007; C-008..011 Controller gates |
-| Open blockers | C-008..011 not in PR432 publication; J-DWL-R2-MED IDs UNVERIFIED_REFERENCE |
-| Required evidence | Grant proves actor authority beyond locked-row match; no PR432 branch edits by Agent A |
+| Open blockers | C-008..011 not in PR432 publication; global lock order unaccepted; SAVEPOINT unproven |
+| Required evidence | Grant proves actor authority beyond locked-row match; canonical J-DWL-R2 mapping from Agent C/J R2 (not git string search); no PR432 branch edits by Agent A |
+| Review HEAD | Local R2 final HEAD (same as Agent G) |
 
 ### AGENT_G_BILLING_AUTHORITY_COMPATIBILITY_REVIEW
 

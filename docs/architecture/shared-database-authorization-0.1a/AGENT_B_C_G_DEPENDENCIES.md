@@ -1,24 +1,25 @@
-# Agent B / C / G dependency notes
+# Agent B / C / G dependency notes (R2)
 
-Canonical post-R1 packages: `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md` and `CONSOLIDATED_FINDINGS_REGISTER.md`.
+Canonical packages: `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md`, `CONSOLIDATED_FINDINGS_REGISTER.md`.  
+**C and G must review the same local R2 HEAD.**
 
 ## References
 
 | Ref | Value |
 | --- | --- |
-| PR436 previous HEAD | `5f7dc74f…` |
-| PR435 PREVIOUS_REFERENCE | `f3caccb0…` |
-| PR435 REVIEWED_REFERENCE | `229e75e8…` (seven B1A docs byte-identical to previous) |
-| CURRENT_MAIN | `3526c788…` (PR437; H pending) |
+| R1 | `3d3d302b…` |
+| Remote PR436 | `5f7dc74f…` |
+| CURRENT_MAIN | `3526c788…` (PR437 Controller accepted) |
+| PR435 REVIEWED | `229e75e8…` |
 
 ## Agent B
 
-`DOCUMENT_GRANT_COMPATIBLE_AS_PROFILE_ONLY`. Non-expansion preserved. Ownership ≠ actor authority. `write_grant_spent` ≠ shared scoped grant. DIRECT_SQL residual open. GRANT-018 OPEN; 019 PARTIAL; 020 OPEN. Object-storage effects outside SQL atomicity.
+Document profile only; non-expansion; ownership ≠ actor; GRANT-018/019/020; object-storage boundary.
 
 ## Agent C
 
-Direction compatible; DWL addendum required. Findings C-SDA-MED-001..003, C-SDA-LOW-001 remediated in design docs. Canonical J-DWL-R2 mapping retained. Global lock order pending C confirmation.
+R1 partial accept → R2 follow-up: MED-004/005, LOW-002, bidirectional SAVEPOINT, marker-before-action, register conflict retry, privileges, cleanup. Canonical J-DWL-R2 mapping (not stale UNVERIFIED). `J-B1A-MED-003` OPEN.
 
 ## Agent G
 
-Billing compatibility complete with remediation. Findings G-SDA-MED-001..004, G-SDA-LOW-001 remediated in design docs. B1B-1 independent. J-B1A-MED-003 remains open.
+Same R2 lock graph as C; include-in-register vs close; EXECUTE-only; buyer/carrier preserved.

@@ -1,167 +1,79 @@
-# Consolidated findings register (R1)
+# Consolidated findings register (R2)
 
-STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-0.1A-CONSOLIDATED-REMEDIATION-R1`  
-PR436 previous HEAD=`5f7dc74f6eac89b94e6172eaa69043d9363197f0`  
-CURRENT_MAIN=`3526c788ce0087a02b6f3dd6307e81e5b202a6d1` (PR437 merge recorded; **H acceptance pending**)  
-REFERENCE_PR435_REVIEWED=`229e75e86300b646b70212609ab4238ec26e6889`  
-PREVIOUS_PR435_CITATION=`f3caccb03d3f4dd7febf7e265318ab20c51eb8dd`  
-`IMPLEMENTATION_AUTHORIZED=NO` · `RUNTIME_FINDINGS_CLOSED=NO`
+STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-0.1A-CONSOLIDATED-REMEDIATION-R2`  
+PREVIOUS_LOCAL_HEAD (R1)=`3d3d302b2c4a8554e949fbe3f776bb4084bb608c`  
+CURRENT_MAIN=`3526c788ce0087a02b6f3dd6307e81e5b202a6d1`  
+PR437_CONTROLLER_ACCEPTED=YES  
+`CONSOLIDATED_FINDINGS_TOTAL=12` (9 prior C/G SDA + C-SDA-MED-004/005 + C-SDA-LOW-002)  
+Status vocabulary: `DESIGN_REMEDIATION_PREPARED` ≠ `DESIGN_ACCEPTED` ≠ `RUNTIME_REMEDIATED` ≠ `RUNTIME_PROVEN`.  
+**None of the 12 are RUNTIME_PROVEN. Runtime findings not closed.**
 
-Identifiers are **preserved**. Design remediation does not close runtime proofs.
+## Agent B preservation
 
-## Agent B preservation (no new finding IDs)
+DOCUMENT_PROFILE_ONLY; non-expansion; ownership ≠ actor; write_grant_spent ≠ shared grant; DIRECT_SQL residual open; GRANT-018 OPEN / 019 PARTIAL / 020 OPEN; object-storage ≠ SQL txn.
+
+## Prior nine (preserved remediations)
+
+| FINDING_ID | DESIGN_REMEDIATION | SOURCE_DOCUMENT | REVIEW_STATUS | RUNTIME_PROOF_REQUIRED | REMAINING_BLOCKER |
+| --- | --- | --- | --- | --- | --- |
+| C-SDA-MED-001 | Lock graph; grant after domain locks | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md` | DESIGN_REMEDIATION_PREPARED | YES | Global order unaccepted |
+| C-SDA-MED-002 | Action pin in shipment profile | `SERVICE_AUTHORITY_PROFILES.md` | DESIGN_REMEDIATION_PREPARED (C: remediated in design) | YES | Runtime pin tests |
+| C-SDA-MED-003 | Bidirectional SAVEPOINT tuple | `DWL_SHARED_GRANT_ADDENDUM_DRAFT.md` | DESIGN_REMEDIATION_PREPARED | YES | C-DWL-032/053 |
+| C-SDA-LOW-001 | Dedicated NOLOGIN ≠ freight_migrations | `IDENTITY_AND_PRIVILEGE_MATRIX.md` | DESIGN_REMEDIATION_PREPARED | YES | Privilege migration |
+| G-SDA-MED-001 | Buyer/carrier scopes | `SERVICE_AUTHORITY_PROFILES.md` | DESIGN_REMEDIATION_PREPARED | YES | B1-046 |
+| G-SDA-MED-002 | Outbox claim vs per-message | Profiles | DESIGN_REMEDIATION_PREPARED | YES | B1C |
+| G-SDA-MED-003 | EXECUTE-only; no cross-schema SELECT | Identity matrix | DESIGN_REMEDIATION_PREPARED | YES | Privilege probes |
+| G-SDA-MED-004 | Billing grant after evidence; I1–I5 | Lock graph | DESIGN_REMEDIATION_PREPARED | YES | Include/close + C/G |
+| G-SDA-LOW-001 | PR435 cite `229e75e8` | Controller gates / deps | DESIGN_REMEDIATION_PREPARED | NO | — |
+
+ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1 `3d3d302b` as previously registered.
+
+## C-SDA-MED-004 — Expiry clock / linearization
 
 | Field | Value |
 | --- | --- |
-| VERDICT | `DOCUMENT_GRANT_COMPATIBLE_AS_PROFILE_ONLY` |
-| DOCUMENT_GRANT_REUSE | `DOCUMENT_PROFILE_ONLY` |
-| DOCUMENT_GRANT_NON_EXPANSION | YES |
-| OWNERSHIP_PROOF_IS_ACTOR_AUTHORIZATION | NO |
-| WRITE_GRANT_SPENT_IS_SHARED_SCOPED_GRANT | NO |
-| DIRECT_SQL_AUTHORITY_RESIDUAL_CLOSED | NO |
-| GRANT-018 | OPEN |
-| GRANT-019 | PARTIAL |
-| GRANT-020 | OPEN |
-| Document JWT universal grant | FORBIDDEN |
-| SQL txn vs object-storage effects | Distinct; SQL rollback ≠ object-storage rollback |
+| ORIGINAL_EVIDENCE | Agent C R1 review: expiry recheck specified but time source unspecified; `transaction_timestamp()` misses wait-time expiry; linearization point unnamed |
+| DESIGN_REMEDIATION | `clock_timestamp()` for expiry/revocation; positions + AUTHORIZATION/PROTECTED_EFFECT linearization points |
+| SOURCE_DOCUMENT | `TRANSACTION_AND_REPLAY_CONTRACT.md` |
+| SECTION | Expiry and time source |
+| REVIEW_STATUS | DESIGN_REMEDIATION_PREPARED |
+| RUNTIME_PROOF_REQUIRED | YES |
+| REMAINING_BLOCKER | Race not proven |
 
-## C-SDA-MED-001 — Grant lock position
+## C-SDA-MED-005 — Include-in-register conflict retry
 
 | Field | Value |
 | --- | --- |
-| ORIGINAL_EVIDENCE | Agent C DWL compatibility review on PR436 `5f7dc74f`: `TRANSACTION_AND_REPLAY_CONTRACT.md` keeps Execution→Revision→Action while allowing either post-domain grant lock or non-blocking snapshot; DWL needs one position |
-| RELATED_FINDINGS | G-SDA-MED-004; J-DWL lock/order topics |
-| DESIGN_REMEDIATION | Unified inter-service lock graph; grant validation after required domain locks; shipment and billing slots documented separately; **order not finally accepted** until C+G agree |
+| ORIGINAL_EVIDENCE | Agent C R1: R1 graph omitted PR432 `GLOBAL_TRANSACTION_LOCK_ORDER.md` conflict ROLLBACK+retry; ON CONFLICT UPDATE after execution cycles with close |
+| DESIGN_REMEDIATION | KNOWN/NEW/CONFLICT paths; register-first on retry; ON CONFLICT UPDATE not auto-safe; conflict-detection wait DESIGN_BLOCKER |
 | SOURCE_DOCUMENT | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md` |
-| SECTION | Proposed orders; inversion I1–I5 |
-| REMAINING_RUNTIME_PROOF | Deadlock/inversion exercises; concurrent grant consumers |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_AS_DESIGN_PENDING_C_G_ACCEPTANCE` |
+| SECTION | Include-in-register paths |
+| REVIEW_STATUS | DESIGN_REMEDIATION_PREPARED |
+| RUNTIME_PROOF_REQUIRED | YES |
+| REMAINING_BLOCKER | Conflict-detection safety DESIGN_BLOCKER; global order unaccepted |
 
-## C-SDA-MED-002 — Action pin
-
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent C: `PROFILE_SHIPMENT_DECISION_WRITER` object scope lacked `execution_action_id`; grant on revision could cover another action |
-| RELATED_FINDINGS | J-DWL-R2-MED-003=`ACTION_BINDING`; C-010 |
-| DESIGN_REMEDIATION | Mandatory bindings: execution, revision, action, operation, tenant, company, actor, audience; action verified from locked row; caller-supplied action id is a claim |
-| SOURCE_DOCUMENT | `SERVICE_AUTHORITY_PROFILES.md` |
-| SECTION | PROFILE_SHIPMENT_DECISION_WRITER |
-| REMAINING_RUNTIME_PROOF | Wrong-action grant denied; C-DWL action cases |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_IN_PROFILE_SPEC` |
-
-## C-SDA-MED-003 — SAVEPOINT / atomic effects
+## C-SDA-LOW-002 — Traceability / stale UNVERIFIED_REFERENCE
 
 | Field | Value |
 | --- | --- |
-| ORIGINAL_EVIDENCE | Agent C: spend and decision not tied in one subtransaction; AUTH-029 incomplete for spend+marker+decision co-disappearance |
-| RELATED_FINDINGS | J-DWL-R2-MED-001=`SAVEPOINT_MARKER_ROLLBACK`; G notes on autonomous spend |
-| DESIGN_REMEDIATION | Single-transaction atomicity for scoped-grant consumption, marker, protected decision/financial effect, and idempotency record; SAVEPOINT rollback frees grant with effect; unknown outcome + retry rules |
-| SOURCE_DOCUMENT | `TRANSACTION_AND_REPLAY_CONTRACT.md`; `DWL_SHARED_GRANT_ADDENDUM_DRAFT.md` |
-| SECTION | Atomic effects |
-| REMAINING_RUNTIME_PROOF | PostgreSQL SAVEPOINT/spend tests; AUTH-029/016; B1-049 |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_AS_CONTRACT_UNPROVEN` |
+| ORIGINAL_EVIDENCE | Agent C R1: Agent C review package still had stale UNVERIFIED_REFERENCE cell despite canonical R2 mapping recorded |
+| DESIGN_REMEDIATION | Replace with canonical mapping; distinguish original J report / repo / Controller confirmation |
+| SOURCE_DOCUMENT | `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md` |
+| SECTION | Canonical DWL findings |
+| REVIEW_STATUS | DESIGN_REMEDIATION_PREPARED |
+| RUNTIME_PROOF_REQUIRED | NO |
+| REMAINING_BLOCKER | None for wording; J-B1A-MED-003 remains OPEN |
 
-## C-SDA-LOW-001 — Owner separation wording
+## Canonical DWL R2 mapping (preserved)
 
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent C/G: identity matrix labeled restricted owners `Migration-owned` while migration administrator is separate; C-008 / B1A-005 require dedicated NOLOGIN ≠ `freight_migrations` |
-| RELATED_FINDINGS | J-DWL-R2-MED-002=`FREIGHT_MIGRATIONS_OWNER` |
-| DESIGN_REMEDIATION | Dedicated NOLOGIN owners distinct from migration administrator; `freight_migrations` is not proposed restricted-function owner |
-| SOURCE_DOCUMENT | `IDENTITY_AND_PRIVILEGE_MATRIX.md` |
-| SECTION | Owner rows |
-| REMAINING_RUNTIME_PROOF | Role ownership checks after future migration |
-| REQUIRES_J_ACCEPTANCE | YES (with privilege list) |
-| DESIGN_STATUS | `REMEDIATED_IN_WORDING` |
+| ID | Meaning | Evidence class |
+| --- | --- | --- |
+| J-DWL-R2-MED-001 | SAVEPOINT_MARKER_ROLLBACK | Original reviewer report (Agent J R2 @ `27f6c12c`) via Agent C confirmation; not a git-searchable string |
+| J-DWL-R2-MED-002 | FREIGHT_MIGRATIONS_OWNER | Same |
+| J-DWL-R2-MED-003 | ACTION_BINDING | Same |
+| J-DWL-R2-LOW-001 | MARKER_RETENTION | Same |
+| J-DWL-R2-LOW-002 | ACCEPTANCE_MATRIX_TRACEABILITY | Same |
 
-## G-SDA-MED-001 — Buyer and carrier authority
-
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent G: single exact tenant/company insufficient for Q-XS-01/03 buyer vs carrier paths |
-| RELATED_FINDINGS | AUTH-C003; B1-046 proposed |
-| DESIGN_REMEDIATION | BUYER_SCOPE / CARRIER_SCOPE / SYSTEM_WORKER_SCOPE; server-owned bindings; caller cannot pick arbitrary party |
-| SOURCE_DOCUMENT | `SERVICE_AUTHORITY_PROFILES.md` |
-| SECTION | PROFILE_BILLING_CROSS_SCHEMA_READ + Q-XS mapping |
-| REMAINING_RUNTIME_PROOF | Per-family path mismatch denies |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_IN_PROFILE_SPEC` |
-
-## G-SDA-MED-002 — Outbox system operation
-
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent G: per-tenant-before-claim wording conflicts with FOR UPDATE SKIP LOCKED claim scan |
-| RELATED_FINDINGS | AUTH-023/032; B1-043 |
-| DESIGN_REMEDIATION | Split OUTBOX_CLAIM_SYSTEM_AUTHORITY vs OUTBOX_PER_MESSAGE_AUTHORITY; process/credential/pool isolation; forbidden financial/Q-XS/mint/impersonation |
-| SOURCE_DOCUMENT | `SERVICE_AUTHORITY_PROFILES.md` |
-| SECTION | PROFILE_OUTBOX_SYSTEM_WORKER |
-| REMAINING_RUNTIME_PROOF | Claim isolation; two-pools-in-one-process insufficient |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_IN_PROFILE_SPEC` |
-
-## G-SDA-MED-003 — Restricted Billing privileges
-
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent G: “SELECT scoped” ambiguous; column SELECT would bypass function boundary |
-| RELATED_FINDINGS | AUTH-C009; EXECUTE 000108 deny |
-| DESIGN_REMEDIATION | Billing runtime: EXECUTE on individually approved family functions only for protected cross-schema access; deny direct table/column SELECT/DML in foreign schemas; PUBLIC EXECUTE revoked; 000108 EXECUTE denied |
-| SOURCE_DOCUMENT | `IDENTITY_AND_PRIVILEGE_MATRIX.md` |
-| SECTION | Billing runtime login |
-| REMAINING_RUNTIME_PROOF | Privilege probes B1-038/047 |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_IN_PRIVILEGE_SPEC` |
-
-## G-SDA-MED-004 — Cross-service lock contract
-
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent G I1–I5; billing steps 1–9 vs proposed Grant-between-Action-and-Decision |
-| RELATED_FINDINGS | C-SDA-MED-001 |
-| DESIGN_REMEDIATION | Inter-service lock dependency graph; billing grant after evidence lock; shipment proposal pending C+G |
-| SOURCE_DOCUMENT | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md` |
-| SECTION | Full graph |
-| REMAINING_RUNTIME_PROOF | Inversion scenarios |
-| REQUIRES_J_ACCEPTANCE | YES |
-| DESIGN_STATUS | `REMEDIATED_AS_DESIGN_BLOCKER_PENDING_C_G` |
-| DESIGN_BLOCKER | `GLOBAL_LOCK_ORDER_ACCEPTED=NO_PENDING_REVIEWS` |
-
-## G-SDA-LOW-001 — Traceability
-
-| Field | Value |
-| --- | --- |
-| ORIGINAL_EVIDENCE | Agent G: PR436 cited `f3caccb0`; reviewed head `229e75e8`; seven B1A docs byte-identical |
-| RELATED_FINDINGS | None |
-| DESIGN_REMEDIATION | Cite PREVIOUS_REFERENCE and REVIEWED_REFERENCE; separate current main |
-| SOURCE_DOCUMENT | This register; `CONTROLLER_DECISIONS_AND_IMPLEMENTATION_GATES.md`; `AGENT_B_C_G_DEPENDENCIES.md` |
-| SECTION | Reference heads |
-| REMAINING_RUNTIME_PROOF | N/A |
-| REQUIRES_J_ACCEPTANCE | NO |
-| DESIGN_STATUS | `REMEDIATED` |
-| BYTE_LEVEL_SEVEN_FILE_SCOPE | CONFIRMED_SAME between `f3caccb0` and `229e75e8` for the seven `b1a/B1_*.md` files |
-
-## Canonical DWL findings (Agent C confirmed mapping)
-
-Source: Agent C report citing Agent J R2 on reviewed head `27f6c12c` (strings not in git; **mapping from confirmed C report**, not invented repo paths).
-
-| ID | Canonical meaning |
-| --- | --- |
-| J-DWL-R2-MED-001 | SAVEPOINT_MARKER_ROLLBACK |
-| J-DWL-R2-MED-002 | FREIGHT_MIGRATIONS_OWNER |
-| J-DWL-R2-MED-003 | ACTION_BINDING |
-| J-DWL-R2-LOW-001 | MARKER_RETENTION |
-| J-DWL-R2-LOW-002 | ACCEPTANCE_MATRIX_TRACEABILITY |
-
-`J-B1A-MED-003` remains open cross-reference to Shipment command authority (not closed here).
-
-## Design blockers remaining
-
-1. Global lock order not accepted pending compatible C and G review.
-2. Trusted issuer boundary still unproven on main.
-3. Runtime proofs for AUTH/C-DWL/B1 matrices not executed.
-4. GRANT-018/019/020 remain open/partial.
-5. PR437 post-merge Controller acceptance pending Agent H.
+Repository-published: PR432/main DWL docs use related C-DWL / J-DWL-MED ids; R2 ID strings may be absent from git.  
+Controller confirmation: retained via Agent C + this register.  
+`J-B1A-MED-003=OPEN_CROSS_REFERENCE_PRIMARY_SHIPMENT_COMMAND_AUTHORITY`.

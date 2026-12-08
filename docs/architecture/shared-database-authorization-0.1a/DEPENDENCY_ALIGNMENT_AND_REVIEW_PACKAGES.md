@@ -1,68 +1,62 @@
-# Dependency alignment and targeted review packages (R1)
+# Dependency alignment and review packages (R2)
+
+## Same HEAD for C and G
+
+| Field | Value |
+| --- | --- |
+| R2 review HEAD | **This branch’s local R2 commit** (see report `LOCAL_FINAL_HEAD`) |
+| Do not review | Stale R1 `3d3d302b` alone after R2 lands; remote `5f7dc74f` without R2 |
+| SAME_R2_HEAD_FOR_BOTH_REVIEWS | YES (required) |
 
 ## Reference baseline (no resync)
 
 | Ref | Value |
 | --- | --- |
-| PR436 previous HEAD | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` |
-| PR435 PREVIOUS_REFERENCE | `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` |
-| PR435 REVIEWED_REFERENCE | `229e75e86300b646b70212609ab4238ec26e6889` |
-| Seven B1A docs byte-identical across those commits | YES |
-| PREVIOUS_MAIN | `5f777a1d01b91a563bd162c6b5df305113858dc1` |
-| CURRENT_MAIN | `3526c788ce0087a02b6f3dd6307e81e5b202a6d1` (PR437 merge; H acceptance pending) |
-| Migration / E2E pin | `000108` / `108` |
+| R1 local | `3d3d302b…` |
+| Remote PR436 | `5f7dc74f…` |
+| CURRENT_MAIN | `3526c788…` |
+| PR437 | Merged; **Controller accepted** |
+| PR435 REVIEWED | `229e75e8…` |
+| Migration / E2E | `000108` / `108` |
 
-## B1B-1 independence
+## Canonical DWL findings (C-SDA-LOW-002 remediation)
 
-| Field | Value |
-| --- | --- |
-| B1B1_BLOCKED_BY_SHARED_GRANT | NO |
-| B1B1_IMPLEMENTATION_AUTHORIZED | NO |
+**STALE_UNVERIFIED_REFERENCE_REMOVED=YES** for Agent C package wording.
 
-Proposed four repository source files (Agent G; remediation not executed here):
+| ID | Canonical | Evidence |
+| --- | --- | --- |
+| J-DWL-R2-MED-001 | SAVEPOINT_MARKER_ROLLBACK | Original J R2 reviewer report @ `27f6c12c` (Agent C); Controller/C confirmation |
+| J-DWL-R2-MED-002 | FREIGHT_MIGRATIONS_OWNER | Same |
+| J-DWL-R2-MED-003 | ACTION_BINDING | Same |
+| J-DWL-R2-LOW-001 | MARKER_RETENTION | Same |
+| J-DWL-R2-LOW-002 | ACCEPTANCE_MATRIX_TRACEABILITY | Same |
 
-1. `services/billing-register-service/internal/repository/billing_register_repository.go` — GetByID, GetDetail, sumItemTotals, listPackages/Invoices/Acts/VAT/UPDs  
-2. `services/billing-register-service/internal/repository/billing_register_mutations_repository.go` — sumItemTotalsTx  
-3. `services/billing-register-service/internal/repository/billing_settlement_link_repository.go` — recalculateRegisterTotalsTx  
-4. `services/billing-register-service/internal/repository/freight_settlement_repository.go` — existingItem; includeSettlementInRegisterTx sums  
+Distinguish: original reviewer evidence ≠ repository-published C-DWL text ≠ Controller confirmation. Do not invent missing repo paths for R2 ID strings.
 
-Require tenant, company (list paths), and parent-object binding. Interface/test doubles exposing unscoped GetByID/GetDetail must not remain callable after a future B1B-1 task.
+`J-B1A-MED-003=OPEN`.
 
-## Idempotency stores (four independent)
+## Preserved decisions
 
-1. Billing settlement idempotency  
-2. Shipment execution command idempotency  
-3. Document grant spend  
-4. Future scoped grant consumption  
+Action pin; NOLOGIN wording; buyer/carrier; outbox claim/per-message; outbox process isolation; cross-schema SELECT deny; EXECUTE-only; 000108 EXECUTE deny; document non-expansion; four idempotency stores; object-storage boundary; B1B-1 independence (`B1B1_BLOCKED_BY_SHARED_GRANT=NO`, `B1B1_IMPLEMENTATION_AUTHORIZED=NO`).
 
-Request binding required; unique key alone is insufficient for all replay scenarios.
-
-## Document external effects
-
-PostgreSQL transaction rollback does **not** prove object-storage mutation rollback. Document profile must retain separate recovery/idempotency for external object effects (Agent B).
-
-## AGENT_C_REVIEW_PACKAGE (post-remediation)
+## AGENT_C_REVIEW_PACKAGE (R2)
 
 | Field | Value |
 | --- | --- |
-| Scope | Confirm lock graph vs DWL; action pin; SAVEPOINT atomicity; NOLOGIN owner; DWL addendum draft |
-| Docs | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`; `DWL_SHARED_GRANT_ADDENDUM_DRAFT.md`; `SERVICE_AUTHORITY_PROFILES.md`; `TRANSACTION_AND_REPLAY_CONTRACT.md`; `CONSOLIDATED_FINDINGS_REGISTER.md` |
-| Required decision | Accept or amend shipment grant slot; clear DESIGN_BLOCKER on global order |
-| Do not | Edit PR432; implement writer |
+| Scope | Register conflict retry; evidence-before-grant; marker+bidirectional SAVEPOINT; clock/linearization; privilege DML denial; cleanup; lock graph I1–I5 + include/close |
+| Docs | Lock graph; DWL addendum; txn/replay; identity matrix; findings register; this file |
+| HEAD | Local R2 final HEAD |
+| Gate | Do not treat GLOBAL_LOCK_ORDER as accepted |
 
-## AGENT_G_REVIEW_PACKAGE (post-remediation)
+## AGENT_G_REVIEW_PACKAGE (R2)
 
 | Field | Value |
 | --- | --- |
-| Scope | Buyer/carrier scopes; outbox split; EXECUTE-only privileges; billing grant after evidence; B1-036..050 draft; B1B-1 independence |
-| Docs | Profiles; identity matrix; lock graph; `BILLING_ACCEPTANCE_SPECS_B1_036_050.md`; findings register |
-| Required decision | Accept billing grant slot; confirm Q-XS party scopes |
-| Do not | Edit PR435; create roles/grants |
+| Scope | Same lock graph version as C; include-in-register vs close; billing grant after evidence; cleanup vs active; buyer/carrier + EXECUTE-only unchanged |
+| Docs | Same R2 package |
+| HEAD | **Identical** local R2 final HEAD |
+| Gate | Confirm or amend register conflict DESIGN_BLOCKER |
 
 ## AGENT_J_REVIEW_PACKAGE
 
-| Field | Value |
-| --- | --- |
-| Scope | Full R1 remediation package; AUTH-C001..011 still architecture-only; runtime findings remain open |
-| Docs | Entire `docs/architecture/shared-database-authorization-0.1a/` |
-| Gate | AUTH-C011 before implementation |
+After Controller publication GO; AUTH-C011; full `shared-database-authorization-0.1a/` at published R2 HEAD.
