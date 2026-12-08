@@ -69,6 +69,69 @@ export async function stubEvaluationWorkspace(page: Page) {
   })
 }
 
+export async function stubAwardedEvaluationWorkspace(page: Page) {
+  await page.route('**/api/v1/companies**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname !== '/api/v1/companies' && !url.pathname.endsWith('/companies')) {
+      await route.fallback()
+      return
+    }
+    await fulfillJSON(route, 200, {
+      items: [
+        { id: buyerCompanyId, legal_name: 'Buyer A', company_type: 'SHIPPER', status: 'ACTIVE' },
+        { id: carrierCompanyId, legal_name: 'Carrier A', company_type: 'CARRIER', status: 'ACTIVE' },
+      ],
+    })
+  })
+  await page.route(`**/api/v1/rfx-events/${eventId}**`, async (route) => {
+    const url = new URL(route.request().url())
+    const method = route.request().method()
+    if (method === 'GET' && url.pathname === `/api/v1/rfx-events/${eventId}`) {
+      await fulfillJSON(route, 200, {
+        id: eventId,
+        tenant_id: tenantId,
+        owner_company_id: buyerCompanyId,
+        rfx_number: 'RFX-CONVERSION-ROLE',
+        title: 'Conversion role gate',
+        status: 'AWARDED',
+        rfx_type: 'SPOT_RFQ',
+        category: 'FREIGHT',
+        response_deadline: '2030-01-01T00:00:00Z',
+      })
+      return
+    }
+    if (method === 'GET' && url.pathname.endsWith('/responses')) {
+      await fulfillJSON(route, 200, {
+        items: [{
+          id: responseId,
+          participant_company_id: carrierCompanyId,
+          status: 'RESPONSE_SUBMITTED',
+          offer_complete: true,
+          awarded: true,
+          comparable: true,
+          total_amount: 1000,
+          currency_code: 'RUB',
+          offer_lines: [{ amount: 1000, currency_code: 'RUB' }],
+        }],
+      })
+      return
+    }
+    if (method === 'GET' && url.pathname.endsWith('/transport-orders')) {
+      await fulfillJSON(route, 200, { items: [] })
+      return
+    }
+    if (method === 'GET' && (url.pathname.endsWith('/score-model') || url.pathname.includes('/score-models'))) {
+      await fulfillJSON(route, 404, { error: { code: 'NOT_FOUND', message: 'not found', details: {} } })
+      return
+    }
+    if (method === 'GET' && url.pathname.endsWith('/audit-events')) {
+      await fulfillJSON(route, 200, { items: [] })
+      return
+    }
+    await route.fallback()
+  })
+}
+
 export async function seedCarrierSession(page: Page) {
   await page.addInitScript((input) => {
     localStorage.setItem(

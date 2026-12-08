@@ -18,11 +18,12 @@ async function openEvaluation(page: import('@playwright/test').Page, roles: stri
 }
 
 test.describe('tender evaluation award button role gate', () => {
-  test('SHIPPER_LOGIST sees evaluation but not award, shortlist, or recalculate', async ({ page }) => {
+  test('SHIPPER_LOGIST sees evaluation but not award, shortlist, recalculate, or conversion', async ({ page }) => {
     await openEvaluation(page, ['SHIPPER_LOGIST'])
     await expect(page.getByTestId('evaluation-award')).toHaveCount(0)
     await expect(page.getByTestId('evaluation-shortlist')).toHaveCount(0)
     await expect(page.getByTestId('evaluation-recalculate')).toHaveCount(0)
+    await expect(page.getByTestId('evaluation-conversion-open')).toHaveCount(0)
   })
 
   test('PROCUREMENT_MANAGER sees award for complete offers', async ({ page }) => {

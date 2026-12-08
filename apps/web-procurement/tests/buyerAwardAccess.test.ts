@@ -54,3 +54,58 @@ describe('evaluation award UI guard', () => {
     expect(shortlist).toContain('canBuyerAwardManage()')
   })
 })
+
+describe('evaluation transport order conversion UI guard (PR370-C01–C07)', () => {
+  const evalPath = resolve(import.meta.dirname, '../pages/tenders/[id]/evaluation.vue')
+
+  it('PR370-C01: SHIPPER_LOGIST denied — conversion CTA uses buyer manage not canManageTenders', () => {
+    const source = readFileSync(evalPath, 'utf8')
+    const conversionOpen = source.slice(
+      source.indexOf('data-testid="evaluation-conversion-open"') - 120,
+      source.indexOf('data-testid="evaluation-conversion-open"') + 80,
+    )
+    expect(conversionOpen).toContain('canBuyerAwardManage()')
+    expect(conversionOpen).not.toContain('canManageTenders()')
+  })
+
+  it('PR370-C02: conversion open handler requires buyer manage role', () => {
+    const source = readFileSync(evalPath, 'utf8')
+    const marker = 'function openConversionConfirm'
+    expect(source).toContain(marker)
+    const openBlock = source.slice(source.indexOf(marker), source.indexOf('async function confirmConversion'))
+    expect(openBlock).toContain('canBuyerAwardManage()')
+    expect(openBlock).toContain('conversionCompanyId')
+  })
+
+  it('PR370-C03: eligible buyer-manage roles — confirm button gated', () => {
+    const source = readFileSync(evalPath, 'utf8')
+    const confirmBtn = source.slice(
+      source.indexOf('data-testid="evaluation-conversion-confirm"') - 80,
+      source.indexOf('data-testid="evaluation-conversion-confirm"') + 40,
+    )
+    expect(confirmBtn).toContain('canBuyerAwardManage()')
+  })
+
+  it('PR370-C04/C05: confirmConversion rechecks role and pinned company', () => {
+    const source = readFileSync(evalPath, 'utf8')
+    const confirmBlock = source.slice(source.indexOf('async function confirmConversion'), source.indexOf('watch(eventId, loadWorkspace'))
+    expect(confirmBlock).toContain('canBuyerAwardManage()')
+    expect(confirmBlock).toContain('selectedCompanyMatchesConversion()')
+  })
+
+  it('PR370-C06: HTTP 403 closes modal without retry loop in handler', () => {
+    const source = readFileSync(evalPath, 'utf8')
+    const confirmBlock = source.slice(source.indexOf('async function confirmConversion'), source.indexOf('watch(eventId, loadWorkspace'))
+    expect(confirmBlock).toContain('error.status === 403')
+    expect(confirmBlock).toContain('closeConversionModal()')
+  })
+
+  it('PR370-C07: denied conversion returns before API call', () => {
+    const source = readFileSync(evalPath, 'utf8')
+    const confirmBlock = source.slice(source.indexOf('async function confirmConversion'), source.indexOf('watch(eventId, loadWorkspace'))
+    const guardReturn = confirmBlock.indexOf('convertAwardToTransportOrders')
+    const earlyReturn = confirmBlock.indexOf('awardNotPermitted')
+    expect(earlyReturn).toBeGreaterThan(-1)
+    expect(guardReturn).toBeGreaterThan(earlyReturn)
+  })
+})

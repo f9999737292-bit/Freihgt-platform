@@ -22,7 +22,7 @@ const route = useRoute()
 const { getRfxEvent } = useRfxApi()
 const { listCompanies } = useCompanies()
 const { setCompany, currentCompanyId } = useTenantContext()
-const { canManageTenders, canBuyerAwardManage } = usePermissions()
+const { canBuyerAwardManage } = usePermissions()
 const {
   listEvaluationResponses,
   recalculateEvaluation,
@@ -56,6 +56,7 @@ const showAwardModal = ref(false)
 const showConversionModal = ref(false)
 const awardTarget = ref<EvaluationResponseItem | null>(null)
 const awardCompanyId = ref<string | null>(null)
+const conversionCompanyId = ref<string | null>(null)
 const transportOrders = ref<AwardTransportOrderItem[]>([])
 const v3ModelPublished = ref(false)
 const showExplainModal = ref(false)
@@ -240,6 +241,22 @@ function selectedCompanyMatchesAward(): boolean {
   return currentCompanyId.value === awardCompanyId.value
 }
 
+function selectedCompanyMatchesConversion(): boolean {
+  if (!conversionCompanyId.value) return false
+  return currentCompanyId.value === conversionCompanyId.value
+}
+
+function closeConversionModal() {
+  showConversionModal.value = false
+  conversionCompanyId.value = null
+}
+
+function openConversionConfirm() {
+  if (!canBuyerAwardManage() || !currentCompanyId.value) return
+  conversionCompanyId.value = currentCompanyId.value
+  showConversionModal.value = true
+}
+
 function closeAwardConfirm() {
   showAwardModal.value = false
   awardTarget.value = null
@@ -279,6 +296,12 @@ async function confirmAward() {
 }
 
 async function confirmConversion() {
+  if (acting.value) return
+  if (!canBuyerAwardManage() || !selectedCompanyMatchesConversion()) {
+    closeConversionModal()
+    pushToast('error', t('tenders.evaluation.awardNotPermitted'))
+    return
+  }
   acting.value = true
   try {
     const result = await convertAwardToTransportOrders(eventId.value)
@@ -288,8 +311,13 @@ async function confirmConversion() {
       'success',
       result.created ? t('tenders.evaluation.conversionCreated') : t('tenders.evaluation.conversionExisting'),
     )
-    showConversionModal.value = false
+    closeConversionModal()
   } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      closeConversionModal()
+      pushToast('error', t('tenders.evaluation.awardNotPermitted'))
+      return
+    }
     pushToast('error', error instanceof Error ? error.message : t('tenders.evaluation.conversionFailed'))
   } finally {
     acting.value = false
@@ -427,8 +455,12 @@ onMounted(loadCompanies)
             </tr>
           </Table>
         </div>
-        <div v-if="canManageTenders()" class="actions">
-          <Button :loading="acting" @click="showConversionModal = true">
+        <div v-if="canBuyerAwardManage()" class="actions">
+          <Button
+            data-testid="evaluation-conversion-open"
+            :loading="acting"
+            @click="openConversionConfirm"
+          >
             {{ hasTransportOrders ? t('tenders.evaluation.retryConversion') : t('tenders.evaluation.createTransportOrder') }}
           </Button>
         </div>
@@ -468,7 +500,7 @@ onMounted(loadCompanies)
       </template>
     </Modal>
 
-    <Modal :open="showConversionModal" :title="t('tenders.evaluation.conversionConfirmTitle')" @close="showConversionModal = false">
+    <Modal :open="showConversionModal" :title="t('tenders.evaluation.conversionConfirmTitle')" @close="closeConversionModal">
       <p v-if="awardedItem">
         {{ t('tenders.evaluation.conversionConfirmBody', {
           carrier: companyName(awardedItem.participant_company_id),
@@ -483,8 +515,15 @@ onMounted(loadCompanies)
         </li>
       </ul>
       <template #footer>
-        <Button variant="secondary" @click="showConversionModal = false">{{ t('common.cancel') }}</Button>
-        <Button :loading="acting" @click="confirmConversion">{{ t('tenders.evaluation.confirmConversion') }}</Button>
+        <Button variant="secondary" @click="closeConversionModal">{{ t('common.cancel') }}</Button>
+        <Button
+          v-if="canBuyerAwardManage()"
+          data-testid="evaluation-conversion-confirm"
+          :loading="acting"
+          @click="confirmConversion"
+        >
+          {{ t('tenders.evaluation.confirmConversion') }}
+        </Button>
       </template>
     </Modal>
   </div>
