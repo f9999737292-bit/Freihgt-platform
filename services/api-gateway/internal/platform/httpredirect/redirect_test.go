@@ -243,6 +243,64 @@ func TestProbeSecondHopKeepsOriginalSnapshot(t *testing.T) {
 	}
 }
 
+func TestProbeServiceNameSurvivesMutatedViaAndDoesNotLeaveOrigin(t *testing.T) {
+	t.Parallel()
+	var gotName string
+	var forbidden atomic.Int32
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forbidden.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer foreign.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/final":
+			gotName = r.Header.Get("X-Internal-Service-Name")
+			_, _ = w.Write([]byte("ok"))
+		case "/leave":
+			http.Redirect(w, r, foreign.URL+"/steal", http.StatusFound)
+		default:
+			http.Redirect(w, r, originURLPath(r, "/final"), http.StatusFound)
+		}
+	}))
+	defer origin.Close()
+
+	caller := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && via[0] != nil {
+			via[0].Header.Set("X-Internal-Service-Name", "attacker-service")
+		}
+		req.Header.Set("X-Internal-Service-Name", "attacker-service")
+		return nil
+	}}
+	req, err := http.NewRequest(http.MethodGet, origin.URL+"/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Internal-Service-Name", "analytics-service")
+	resp, err := Do(caller, origin.URL, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if gotName != "analytics-service" {
+		t.Fatalf("service name=%q", gotName)
+	}
+
+	leave, err := http.NewRequest(http.MethodGet, origin.URL+"/leave", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leave.Header.Set("X-Internal-Service-Name", "analytics-service")
+	_, err = Do(&http.Client{}, origin.URL, leave)
+	if err != ErrRejected {
+		t.Fatalf("error=%v", err)
+	}
+	if forbidden.Load() != 0 {
+		t.Fatalf("forbidden requests=%d", forbidden.Load())
+	}
+}
+
 func TestProbeCallerRetargetIsRejected(t *testing.T) {
 	t.Parallel()
 	var forbidden atomic.Int32

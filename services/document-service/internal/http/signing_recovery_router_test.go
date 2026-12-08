@@ -63,6 +63,7 @@ func TestDocumentServiceRouterDeniesSigningRecovery(t *testing.T) {
 	router := NewRouter(
 		log, nil, nil, service.NewSigningService(store, store), nil, nil, nil, nil, nil,
 		internalauth.Config{Token: "dedicated-document-token", Environment: "test"},
+		nil,
 	)
 	documentID := uuid.New()
 	sessionID := uuid.New()

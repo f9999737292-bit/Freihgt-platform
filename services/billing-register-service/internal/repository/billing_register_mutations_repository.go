@@ -9,6 +9,7 @@ import (
 
 	"github.com/freight-platform/billing-register-service/internal/domain"
 	apperrors "github.com/freight-platform/billing-register-service/internal/platform/errors"
+	"github.com/freight-platform/billing-register-service/internal/podguard"
 )
 
 func (r *BillingRegisterRepository) CreateWithAudit(ctx context.Context, in domain.CreateBillingRegisterInput, actor domain.SettlementActorInput) (*domain.BillingRegister, error) {
@@ -137,7 +138,13 @@ func (r *BillingRegisterRepository) TransitionStatusForActor(
 ) (*domain.BillingRegister, error) {
 	var result *domain.BillingRegister
 	err := r.withRegisterAuditTx(ctx, func(tx pgx.Tx) error {
-		reg, err := getRegisterByIDTx(ctx, tx, registerID, actor.TenantID)
+		var reg *domain.BillingRegister
+		var err error
+		if podguard.HasShipmentSet(ctx) {
+			reg, err = lockRegisterByIDTx(ctx, tx, registerID, actor.TenantID)
+		} else {
+			reg, err = getRegisterByIDTx(ctx, tx, registerID, actor.TenantID)
+		}
 		if err != nil {
 			return err
 		}
@@ -150,6 +157,18 @@ func (r *BillingRegisterRepository) TransitionStatusForActor(
 		}
 		if err := validate(reg.Status); err != nil {
 			return err
+		}
+		if podguard.HasShipmentSet(ctx) {
+			ids, idsErr := registerShipmentIDsForUpdate(ctx, tx, registerID, actor.TenantID)
+			if idsErr != nil {
+				return idsErr
+			}
+			if err := podguard.RequireShipmentSet(ctx, ids); err != nil {
+				return err
+			}
+			if err := podguard.Recheck(ctx, tx); err != nil {
+				return err
+			}
 		}
 		const query = `
 			UPDATE billing.billing_registers

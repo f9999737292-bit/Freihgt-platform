@@ -34,6 +34,7 @@ import (
 	"github.com/freight-platform/api-gateway/internal/shipmentrbac"
 	"github.com/freight-platform/api-gateway/internal/tracking"
 	"github.com/freight-platform/api-gateway/internal/transportorderrbac"
+	"github.com/freight-platform/api-gateway/internal/writeauthorityissuer"
 	"github.com/freight-platform/shared-go/clientip"
 	"github.com/freight-platform/shared-go/integrationauth"
 	"github.com/freight-platform/shared-go/metrics"
@@ -54,6 +55,8 @@ func NewRouter(log *slog.Logger, cfg config.Config, proxy *ProxyHandler, control
 	r.Use(clientip.CapturePeerMiddleware)
 	r.Use(clientip.StripSpoofableForwardedHeaders(clientIPResolver))
 	r.Use(chimiddleware.RealIP)
+	// CP-02B A1: never trust client-supplied write grants at the gateway entry boundary.
+	r.Use(writeauthorityissuer.ClientGrantStripMiddleware)
 	r.Use(sharedmiddleware.Recover(log, serviceName))
 	r.Use(sharedmiddleware.AccessLog(log, serviceName))
 	r.Use(metricsCollector.Middleware)
@@ -266,8 +269,24 @@ func NewRouter(log *slog.Logger, cfg config.Config, proxy *ProxyHandler, control
 	r.Get("/api/v1/carrier/documents/{documentId}/attachments/{attachmentId}", carrierCompany.RequireCarrierRead(companycontext.SelectCarrierCompany, http.HandlerFunc(carrierDocuments.GetAttachment)))
 	r.Get("/api/v1/carrier/documents/{documentId}/attachments/{attachmentId}/content", carrierCompany.RequireCarrierRead(companycontext.SelectCarrierCompany, http.HandlerFunc(carrierDocuments.GetAttachmentContent)))
 	r.Post("/api/v1/documents/{id}/signing-recovery", document.RejectSigningRecovery)
-	r.Handle("/api/v1/documents", carrierCompany.RequireOperatorShipmentRead(proxy))
-	r.Handle("/api/v1/documents/*", carrierCompany.RequireOperatorShipmentRead(proxy))
+	documentProxy := http.Handler(carrierCompany.RequireOperatorShipmentRead(proxy))
+	if waIssuer, err := newDocumentWriteAuthorityIssuer(cfg); err == nil && waIssuer != nil {
+		documentProxy = waIssuer.Wrap(documentProxy)
+	} else if err != nil {
+		log.Error("write authority issuer disabled due to configuration error", "error", err)
+		if cfg.WriteAuthorityEnabled {
+			// Fail closed for document writes when issuer cannot start while enabled.
+			documentProxy = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+					carrierCompany.RequireOperatorShipmentRead(proxy)(w, r)
+					return
+				}
+				respond.Error(w, apperrors.AuthDependencyUnavailable("write authority is not configured"))
+			})
+		}
+	}
+	r.Handle("/api/v1/documents", documentProxy)
+	r.Handle("/api/v1/documents/*", documentProxy)
 	r.Handle("/api/v1/signing-sessions", carrierCompany.RequireOperatorShipmentRead(proxy))
 	r.Handle("/api/v1/signing-sessions/*", carrierCompany.RequireOperatorShipmentRead(proxy))
 	r.Get("/api/v1/shipments", carrierCompany.RequireOperatorShipmentRead(proxy))
@@ -591,6 +610,32 @@ func NewRouter(log *slog.Logger, cfg config.Config, proxy *ProxyHandler, control
 	})
 
 	return r
+}
+
+func newDocumentWriteAuthorityIssuer(cfg config.Config) (*writeauthorityissuer.IssuerMiddleware, error) {
+	if !cfg.WriteAuthorityEnabled {
+		return nil, nil
+	}
+	waCfg := writeauthorityissuer.Config{
+		Enabled:       true,
+		GatewayKID:    cfg.WriteAuthorityGatewayKID,
+		PrivateKeyPEM: cfg.WriteAuthorityGatewayKeyPEM,
+	}
+	reg, err := waCfg.BuildRegistry()
+	if err != nil {
+		return nil, err
+	}
+	httpClient := &http.Client{Timeout: time.Duration(cfg.ProxyTimeoutSeconds) * time.Second}
+	identity := companycontext.NewIdentityClient(httpClient, cfg.Services.Identity)
+	shipmentAuthority := writeauthorityissuer.NewShipmentAuthorityClient(httpClient, cfg.Services.Shipment, cfg.InternalServiceToken)
+	return writeauthorityissuer.NewIssuerMiddleware(
+		true,
+		reg,
+		identity,
+		shipmentAuthority,
+		writeauthorityissuer.NewIdentityPermissionAuthority(identity),
+		writeauthorityissuer.UnavailableDocumentAuthority{},
+	)
 }
 
 func excelExchangeFlagMiddleware(enabled bool) func(http.Handler) http.Handler {

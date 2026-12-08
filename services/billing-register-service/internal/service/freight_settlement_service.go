@@ -7,8 +7,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/freight-platform/billing-register-service/internal/domain"
-	"github.com/freight-platform/billing-register-service/internal/repository"
 	apperrors "github.com/freight-platform/billing-register-service/internal/platform/errors"
+	"github.com/freight-platform/billing-register-service/internal/podguard"
+	"github.com/freight-platform/billing-register-service/internal/repository"
 )
 
 type FreightSettlementStore interface {
@@ -26,17 +27,41 @@ type FreightSettlementStore interface {
 
 type FreightSettlementService struct {
 	store FreightSettlementStore
+	pod   podguard.Gate
 }
 
 func NewFreightSettlementService(store FreightSettlementStore) *FreightSettlementService {
 	return &FreightSettlementService{store: store}
 }
 
+func (s *FreightSettlementService) WithPODGate(gate podguard.Gate) *FreightSettlementService {
+	s.pod = gate
+	return s
+}
+
 func (s *FreightSettlementService) Create(ctx context.Context, in domain.CreateFreightSettlementInput) (*domain.FreightSettlement, error) {
+	if err := domain.ValidateSettlementActor(domain.SettlementActorInput{
+		TenantID: in.TenantID, ActorCompanyID: in.ActorCompanyID,
+		ActorKind: in.ActorKind, ActorUserID: in.ActorUserID,
+	}); err != nil {
+		return nil, err
+	}
 	ctxData, err := s.store.LoadShipmentContext(ctx, in.TenantID, in.ShipmentID)
 	if err != nil {
 		return nil, err
 	}
+	if ctxData == nil {
+		return nil, apperrors.Internal("shipment settlement context is missing", nil)
+	}
+	subject := billingSubject(in.TenantID, in.ActorCompanyID, in.ActorKind)
+	admission, err := s.pod.Admit(ctx, subject, []uuid.UUID{in.ShipmentID})
+	if err != nil {
+		return nil, err
+	}
+	if admission.Covers(in.ShipmentID) {
+		ctxData.ProtectedEvidenceAccepted = true
+	}
+	ctx = bindPodWrite(ctx, s.pod, subject, []uuid.UUID{in.ShipmentID})
 	return s.store.CreateSettlement(ctx, in, ctxData)
 }
 
@@ -148,6 +173,18 @@ func (s *FreightSettlementService) MarkReadyForPayment(ctx context.Context, sett
 func (s *FreightSettlementService) IncludeInRegister(ctx context.Context, settlementID uuid.UUID, in domain.SettlementActorInput, registerNumber string) (*domain.FreightSettlement, error) {
 	if err := domain.ValidateSettlementActor(in); err != nil {
 		return nil, err
+	}
+	if s.pod.Enabled() {
+		detail, err := s.store.GetDetail(ctx, settlementID, in.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		subject := billingSubject(in.TenantID, in.ActorCompanyID, in.ActorKind)
+		shipmentID := detail.Settlement.ShipmentID
+		if _, err := s.pod.Admit(ctx, subject, []uuid.UUID{shipmentID}); err != nil {
+			return nil, err
+		}
+		ctx = bindPodWrite(ctx, s.pod, subject, []uuid.UUID{shipmentID})
 	}
 	return s.store.IncludeInRegister(ctx, settlementID, in, registerNumber)
 }
