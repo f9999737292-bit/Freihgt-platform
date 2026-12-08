@@ -25,6 +25,7 @@ from bintrans_monitor.engine import (
     run_monitor,
 )
 from bintrans_monitor.github_adapter import assemble
+from bintrans_monitor.read_only import classify_documents
 from bintrans_monitor.report_sanitizer import sanitize
 
 
@@ -89,6 +90,24 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
         return EXIT_EMERGENCY_STOP
+    if not args:
+        _emit({"classification": "ERROR", "error_signature": "empty_argv", "status": "ERROR"})
+        return EXIT_SECURITY
+    if args[0] == "read-only":
+        try:
+            return _read_only_command(args[1:], stop)
+        except SecurityDeny:
+            _emit({"classification": "ERROR", "error_signature": "security_deny", "status": "ERROR"})
+            return EXIT_SECURITY
+        except MonitorError as exc:
+            _emit({"classification": "ERROR", "error_signature": str(exc), "status": "ERROR"})
+            return EXIT_UNKNOWN
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            _emit({"classification": "ERROR", "error_signature": "classifier_failed", "status": "ERROR"})
+            return EXIT_UNKNOWN
+    if not args[0].startswith("--"):
+        _emit({"classification": "ERROR", "error_signature": "unknown_command", "status": "ERROR"})
+        return EXIT_SECURITY
     try:
         return _run(args, stop)
     except SecurityDeny:
@@ -100,6 +119,19 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         _emit({"classification": "ERROR", "error_signature": "classifier_failed", "status": "ERROR"})
         return EXIT_UNKNOWN
+
+
+def _read_only_command(args: list[str], stop: StopSource) -> int:
+    """Classify one local fixture through the read-only session. No live GET."""
+    flags = _flags(args)
+    pages = _load_pages(Path(flags["api_jobs_dir"]))
+    run = json.loads(Path(flags["api_run"]).read_text(encoding="utf-8"))
+    if flags.get("repository") not in (None, "", EXPECTED_REPOSITORY):
+        raise MonitorError("repository_rejected")
+    report = classify_documents(run, pages, int(flags["run_id"]), flags["expected_sha"], stop)
+    for row in sanitize(report):
+        _emit(row)
+    return report.exit_code
 
 
 def _run(args: list[str], stop: StopSource) -> int:
@@ -150,3 +182,7 @@ def _flags(args: list[str]) -> dict[str, str]:
     if _SHA.fullmatch(found["expected_sha"]) is None:
         raise ValueError("cli_rejected")
     return found
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
