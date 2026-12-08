@@ -9,20 +9,20 @@ import urllib.error
 import urllib.request
 
 SERVICES = (
-    ("api-gateway", 8080),
-    ("identity-service", 8081),
-    ("company-service", 8082),
-    ("transport-order-service", 8083),
-    ("rfx-service", 8084),
-    ("shipment-service", 8085),
-    ("document-service", 8086),
-    ("billing-register-service", 8087),
-    ("low-code-service", 8088),
+    ("api-gateway", 8080, "localhost"),
+    ("identity-service", 8081, "localhost"),
+    ("company-service", 8082, "localhost"),
+    ("transport-order-service", 8083, "localhost"),
+    ("rfx-service", 8084, "localhost"),
+    ("shipment-service", 8085, "localhost"),
+    ("document-service", 8086, "127.0.0.1"),
+    ("billing-register-service", 8087, "localhost"),
+    ("low-code-service", 8088, "localhost"),
 )
 
 
-def check_service(name: str, port: int) -> bool:
-    url = f"http://localhost:{port}/health"
+def check_service(name: str, port: int, host: str) -> bool:
+    url = f"http://{host}:{port}/health"
     try:
         with urllib.request.urlopen(url, timeout=10) as response:
             if response.status != 200:
@@ -44,8 +44,8 @@ def check_service(name: str, port: int) -> bool:
 def main() -> int:
     print("Checking health endpoints...")
     all_ok = True
-    for name, port in SERVICES:
-        if not check_service(name, port):
+    for name, port, host in SERVICES:
+        if not check_service(name, port, host):
             all_ok = False
 
     if all_ok:

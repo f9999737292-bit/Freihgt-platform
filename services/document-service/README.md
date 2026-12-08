@@ -51,11 +51,13 @@ make migrate-up
 make run-document-service
 ```
 
-Health check:
+Health check for the native process:
 
 ```bash
 curl http://localhost:8086/health
 ```
+
+The default Compose file publishes document-service on `127.0.0.1:8086` only. The container healthcheck still calls `http://localhost:8086/health` inside the container. The gateway on the Compose network uses `http://document-service:8086`. From the host, the Compose-published port is `http://127.0.0.1:8086`.
 
 ## Examples
 

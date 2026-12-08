@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/freight-platform/document-service/testrouter"
+	"github.com/freight-platform/api-gateway/internal/companycontext"
 	gatewayhttp "github.com/freight-platform/api-gateway/internal/http"
+	"github.com/freight-platform/api-gateway/internal/writeauthorityissuer"
+	"github.com/freight-platform/document-service/testrouter"
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
@@ -27,7 +29,12 @@ func TestISS343_016_GatewayForwardingCannotBypassDocumentDenial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := gatewayhttp.NewRouter(testLogger(), cfg, proxy, nil, nil, nil, nil)
+	// The full gateway router and the document router both register the same
+	// default Prometheus collectors. This chain uses the production entry
+	// middleware that applies when write authority is disabled: client grant
+	// stripping, the auth-disabled operator guard, and the real document proxy.
+	guard := companycontext.NewEnforcer(cfg).RequireOperatorShipmentRead(proxy)
+	gateway := writeauthorityissuer.ClientGrantStripMiddleware(guard)
 
 	body := `{"shipmentId":"11111111-1111-1111-1111-111111111111"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/documents", strings.NewReader(body))
