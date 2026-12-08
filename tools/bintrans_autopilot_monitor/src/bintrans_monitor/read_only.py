@@ -50,6 +50,9 @@ class Limits:
     max_backoff: float = 4.0
     max_bytes: int = 262_144
     max_pages: int = MAX_PAGES
+    connect_timeout: float = 3.0
+    read_timeout: float = 5.0
+    max_header_bytes: int = 8_192
 
 
 class MockClock:
@@ -188,8 +191,10 @@ class ReadOnlySession:
         self.started = self.clock.time()
         self.requests = 0
         self.urls: list[str] = []
+        self._stop = None
 
     def classify(self, run_id: int, expected_sha: str, stop) -> object:
+        self._stop = stop
         allowed, reason = evaluate_stop(stop.read())
         if not allowed:
             return _finish_early(EXIT_EMERGENCY_STOP, "DENIED", reason, EXPECTED_REPOSITORY)
@@ -198,6 +203,7 @@ class ReadOnlySession:
         _duplicates(pages)
         _attempts(run, pages)
         payload = assemble(run, pages, EXPECTED_REPOSITORY, run_id)
+        self._guard_stop()
         return run_monitor(
             stop,
             FixtureTransport(payload),
@@ -221,6 +227,7 @@ class ReadOnlySession:
         pages: list[dict] = []
         page = 1
         while True:
+            self._guard_stop()
             document, headers = self._request(canonical_jobs(run_id, page))
             jobs = document.get("jobs")
             if not isinstance(jobs, list):
@@ -237,11 +244,13 @@ class ReadOnlySession:
         return pages
 
     def _request(self, url: str) -> tuple[dict, dict]:
+        self._guard_stop()
         canonical = authorize("GET", url)
         redirects = 0
         attempt = 0
         while True:
             self._budget()
+            self._guard_stop()
             self.requests += 1
             self.urls.append(canonical)
             try:
@@ -258,10 +267,12 @@ class ReadOnlySession:
                 timed_out = False
             headers = headers or {}
             body = body or b""
+            self._guard_stop()
             if self.credential.secret.encode() in body:
                 revealed = body.decode("utf-8", errors="replace")
                 raise MonitorError(self.credential.redact(revealed))
             if status in (301, 302, 303, 307, 308):
+                self._guard_stop()
                 location = str(headers.get("location") or headers.get("Location") or "")
                 try:
                     target = authorize("GET", location)
@@ -279,6 +290,7 @@ class ReadOnlySession:
                     if timed_out:
                         raise MonitorError("timeout")
                     raise MonitorError("unavailable")
+                self._guard_stop()
                 delay = min(float(2 ** attempt), self.limits.max_backoff)
                 if self.clock.time() + delay - self.started > self.limits.max_duration:
                     raise MonitorError("duration_limit")
@@ -300,6 +312,13 @@ class ReadOnlySession:
             if not isinstance(document, dict):
                 raise MonitorError("schema_rejected")
             return document, headers
+
+    def _guard_stop(self) -> None:
+        if self._stop is None:
+            return
+        allowed, _reason = evaluate_stop(self._stop.read())
+        if not allowed:
+            raise MonitorError("emergency_stop")
 
     def _budget(self) -> None:
         if self.shutdown.requested:
