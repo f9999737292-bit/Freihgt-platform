@@ -1,4 +1,8 @@
-package http_test
+// Package iss343chain runs the gateway-to-document boundary test in its own
+// process. The api-gateway HTTP suite and the document router both register
+// the same default Prometheus collectors, so this test cannot share the
+// internal/http test process.
+package iss343chain
 
 import (
 	"io"
@@ -8,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/freight-platform/api-gateway/internal/companycontext"
+	"github.com/freight-platform/api-gateway/internal/config"
 	gatewayhttp "github.com/freight-platform/api-gateway/internal/http"
 	"github.com/freight-platform/api-gateway/internal/writeauthorityissuer"
 	"github.com/freight-platform/document-service/testrouter"
@@ -19,20 +24,30 @@ func TestISS343_016_GatewayForwardingCannotBypassDocumentDenial(t *testing.T) {
 	downstream := httptest.NewServer(testrouter.FailClosedRouter(effects))
 	t.Cleanup(downstream.Close)
 
-	cfg := testConfig()
-	cfg.AuthEnabled = false
-	cfg.WriteAuthorityEnabled = false
-	cfg.MaxRequestBodyBytes = 1 << 20
-	cfg.Services.Document = downstream.URL
+	cfg := config.Config{
+		AuthEnabled:           false,
+		WriteAuthorityEnabled: false,
+		MaxRequestBodyBytes:   1 << 20,
+		ProxyTimeoutSeconds:   5,
+		Services: config.ServiceURLs{
+			Identity:        "http://127.0.0.1:8081",
+			Company:         "http://127.0.0.1:8082",
+			TransportOrder:  "http://127.0.0.1:8083",
+			RFX:             "http://127.0.0.1:8084",
+			Shipment:        "http://127.0.0.1:8085",
+			Document:        downstream.URL,
+			BillingRegister: "http://127.0.0.1:8087",
+		},
+	}
 
 	proxy, err := gatewayhttp.NewProxyHandler(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The full gateway router and the document router both register the same
-	// default Prometheus collectors. This chain uses the production entry
-	// middleware that applies when write authority is disabled: client grant
-	// stripping, the auth-disabled operator guard, and the real document proxy.
+	// Write authority stays disabled. The chain is the production entry path
+	// for that mode: strip the client grant, apply the auth-disabled operator
+	// guard, and forward through the real document proxy to the fail-closed
+	// document router.
 	guard := companycontext.NewEnforcer(cfg).RequireOperatorShipmentRead(proxy)
 	gateway := writeauthorityissuer.ClientGrantStripMiddleware(guard)
 
