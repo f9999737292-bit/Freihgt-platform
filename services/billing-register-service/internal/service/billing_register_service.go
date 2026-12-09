@@ -17,7 +17,7 @@ type BillingRegisterStore interface {
 	SettlementShipmentID(ctx context.Context, tenantID, settlementID uuid.UUID) (uuid.UUID, error)
 	Create(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error)
 	CreateWithAudit(ctx context.Context, in domain.CreateBillingRegisterInput, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
-	GetDetail(ctx context.Context, id uuid.UUID) (*repository.RegisterDetail, error)
+	GetDetail(ctx context.Context, id, tenantID uuid.UUID) (*repository.RegisterDetail, error)
 	List(ctx context.Context, filter domain.ListBillingRegistersFilter) ([]domain.BillingRegister, int, error)
 	GetByIDAndTenant(ctx context.Context, id, tenantID uuid.UUID) (*domain.BillingRegister, error)
 	AddItem(ctx context.Context, registerID uuid.UUID, amounts domain.ItemAmounts, in domain.CreateBillingRegisterItemInput) (*domain.BillingRegisterItem, error)
@@ -117,7 +117,10 @@ func (s *BillingRegisterService) GetByID(ctx context.Context, id, tenantID uuid.
 	if err := domain.ValidateSettlementActor(actor); err != nil {
 		return nil, err
 	}
-	detail, err := s.registers.GetDetailByTenant(ctx, id, tenantID)
+	if tenantID != actor.TenantID {
+		return nil, apperrors.Forbidden("tenant does not match actor")
+	}
+	detail, err := s.registers.GetDetailByTenant(ctx, id, actor.TenantID)
 	if err != nil {
 		return nil, err
 	}

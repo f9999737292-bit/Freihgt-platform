@@ -791,9 +791,9 @@ func includeSettlementInRegisterTx(ctx context.Context, tx pgx.Tx, settlement *d
 	).Scan(&regID); err != nil {
 		return uuid.Nil, uuid.Nil, mapDBError(err)
 	}
-	const existingItem = `SELECT id FROM billing.billing_register_items WHERE register_id = $1 AND shipment_id = $2`
+	const existingItem = `SELECT id FROM billing.billing_register_items WHERE register_id = $1 AND shipment_id = $2 AND tenant_id = $3`
 	var existingItemID uuid.UUID
-	err := tx.QueryRow(ctx, existingItem, regID, settlement.ShipmentID).Scan(&existingItemID)
+	err := tx.QueryRow(ctx, existingItem, regID, settlement.ShipmentID, settlement.TenantID).Scan(&existingItemID)
 	if err == nil {
 		return regID, existingItemID, nil
 	}
@@ -819,13 +819,13 @@ func includeSettlementInRegisterTx(ctx context.Context, tx pgx.Tx, settlement *d
 	const recalc = `
 		UPDATE billing.billing_registers
 		SET total_without_vat = (
-				SELECT COALESCE(SUM(amount_without_vat),0) FROM billing.billing_register_items WHERE register_id = $1
+				SELECT COALESCE(SUM(amount_without_vat),0) FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 			),
 			vat_amount = (
-				SELECT COALESCE(SUM(vat_amount),0) FROM billing.billing_register_items WHERE register_id = $1
+				SELECT COALESCE(SUM(vat_amount),0) FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 			),
 			total_with_vat = (
-				SELECT COALESCE(SUM(amount_with_vat),0) FROM billing.billing_register_items WHERE register_id = $1
+				SELECT COALESCE(SUM(amount_with_vat),0) FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 			),
 			updated_at = now(), version = version + 1
 		WHERE id = $1 AND tenant_id = $2`

@@ -358,13 +358,13 @@ func recalculateRegisterTotalsTx(ctx context.Context, tx pgx.Tx, registerID, ten
 	const recalc = `
 		UPDATE billing.billing_registers
 		SET total_without_vat = (
-				SELECT COALESCE(SUM(amount_without_vat),0) FROM billing.billing_register_items WHERE register_id = $1
+				SELECT COALESCE(SUM(amount_without_vat),0) FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 			),
 			vat_amount = (
-				SELECT COALESCE(SUM(vat_amount),0) FROM billing.billing_register_items WHERE register_id = $1
+				SELECT COALESCE(SUM(vat_amount),0) FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 			),
 			total_with_vat = (
-				SELECT COALESCE(SUM(amount_with_vat),0) FROM billing.billing_register_items WHERE register_id = $1
+				SELECT COALESCE(SUM(amount_with_vat),0) FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 			),
 			updated_at = now(), version = version + 1
 		WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`

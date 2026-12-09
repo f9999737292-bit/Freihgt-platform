@@ -102,18 +102,21 @@ func (r *BillingRegisterRepository) Create(ctx context.Context, in domain.Create
 	return result, err
 }
 
-func (r *BillingRegisterRepository) GetByID(ctx context.Context, id uuid.UUID) (*domain.BillingRegister, error) {
+func (r *BillingRegisterRepository) GetByID(ctx context.Context, id, tenantID uuid.UUID) (*domain.BillingRegister, error) {
 	var result *domain.BillingRegister
 	err := measureDB("billing_register_repository", "get_billing_register", func() error {
 		const query = `
 		SELECT id, tenant_id, register_number, customer_company_id, contractor_company_id,
 			contract_id, period_from, period_to, currency_code, vat_rate, status,
 			total_without_vat, vat_amount, total_with_vat, created_at, approved_at, approved_by, updated_at, version
-		FROM billing.billing_registers WHERE id = $1 AND deleted_at IS NULL
+		FROM billing.billing_registers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
 	`
-		reg, err := scanRegister(r.pool.QueryRow(ctx, query, id))
+		reg, err := scanRegister(r.pool.QueryRow(ctx, query, id, tenantID))
 		if err != nil {
 			return err
+		}
+		if reg.TenantID != tenantID {
+			return apperrors.NotFound("billing register not found")
 		}
 		result = reg
 		return nil
@@ -122,80 +125,42 @@ func (r *BillingRegisterRepository) GetByID(ctx context.Context, id uuid.UUID) (
 }
 
 func (r *BillingRegisterRepository) GetByIDAndTenant(ctx context.Context, id, tenantID uuid.UUID) (*domain.BillingRegister, error) {
-	const query = `
-		SELECT id, tenant_id, register_number, customer_company_id, contractor_company_id,
-			contract_id, period_from, period_to, currency_code, vat_rate, status,
-			total_without_vat, vat_amount, total_with_vat, created_at, approved_at, approved_by, updated_at, version
-		FROM billing.billing_registers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
-	`
-	reg, err := scanRegister(r.pool.QueryRow(ctx, query, id, tenantID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, apperrors.NotFound("billing register not found")
-	}
-	return reg, err
+	return r.GetByID(ctx, id, tenantID)
 }
 
 func (r *BillingRegisterRepository) GetDetailByTenant(ctx context.Context, id, tenantID uuid.UUID) (*RegisterDetail, error) {
-	reg, err := r.GetByIDAndTenant(ctx, id, tenantID)
+	return r.GetDetail(ctx, id, tenantID)
+}
+
+func (r *BillingRegisterRepository) GetDetail(ctx context.Context, id, tenantID uuid.UUID) (*RegisterDetail, error) {
+	reg, err := r.GetByID(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
+	}
+	if reg.TenantID != tenantID {
+		return nil, apperrors.NotFound("billing register not found")
 	}
 	items, err := r.ListItems(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	packages, err := r.listPackages(ctx, id)
+	packages, err := r.listPackages(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	invoices, err := r.listInvoices(ctx, id)
+	invoices, err := r.listInvoices(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	acts, err := r.listActs(ctx, id)
+	acts, err := r.listActs(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	vatInvoices, err := r.listVATInvoices(ctx, id)
+	vatInvoices, err := r.listVATInvoices(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	upds, err := r.listUPDs(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return &RegisterDetail{
-		Register: reg, Items: items, ClosingDocumentPackages: packages,
-		Invoices: invoices, Acts: acts, VATInvoices: vatInvoices, UPDDocuments: upds,
-	}, nil
-}
-
-func (r *BillingRegisterRepository) GetDetail(ctx context.Context, id uuid.UUID) (*RegisterDetail, error) {
-	reg, err := r.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	items, err := r.ListItems(ctx, id, reg.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	packages, err := r.listPackages(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	invoices, err := r.listInvoices(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	acts, err := r.listActs(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	vatInvoices, err := r.listVATInvoices(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	upds, err := r.listUPDs(ctx, id)
+	upds, err := r.listUPDs(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +352,7 @@ func (r *BillingRegisterRepository) DeleteItem(ctx context.Context, registerID, 
 func (r *BillingRegisterRepository) Calculate(ctx context.Context, id, tenantID uuid.UUID, expectedVersion int) (*domain.BillingRegister, error) {
 	var result *domain.BillingRegister
 	err := measureDB("billing_register_repository", "calculate_billing_register", func() error {
-		totals, err := r.sumItemTotals(ctx, id)
+		totals, err := r.sumItemTotals(ctx, id, tenantID)
 		if err != nil {
 			return err
 		}
@@ -414,7 +379,7 @@ func (r *BillingRegisterRepository) Calculate(ctx context.Context, id, tenantID 
 }
 
 func (r *BillingRegisterRepository) RecalculateAfterItemChange(ctx context.Context, id, tenantID uuid.UUID, expectedVersion int) (*domain.BillingRegister, error) {
-	totals, err := r.sumItemTotals(ctx, id)
+	totals, err := r.sumItemTotals(ctx, id, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -496,23 +461,23 @@ type registerTotals struct {
 	TotalWithVAT    float64
 }
 
-func (r *BillingRegisterRepository) sumItemTotals(ctx context.Context, registerID uuid.UUID) (registerTotals, error) {
+func (r *BillingRegisterRepository) sumItemTotals(ctx context.Context, registerID, tenantID uuid.UUID) (registerTotals, error) {
 	const query = `
 		SELECT COALESCE(SUM(amount_without_vat),0), COALESCE(SUM(vat_amount),0), COALESCE(SUM(amount_with_vat),0)
-		FROM billing.billing_register_items WHERE register_id = $1
+		FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2
 	`
 	var totals registerTotals
-	if err := r.pool.QueryRow(ctx, query, registerID).Scan(&totals.TotalWithoutVAT, &totals.VATAmount, &totals.TotalWithVAT); err != nil {
+	if err := r.pool.QueryRow(ctx, query, registerID, tenantID).Scan(&totals.TotalWithoutVAT, &totals.VATAmount, &totals.TotalWithVAT); err != nil {
 		return registerTotals{}, mapDBError(err)
 	}
 	return totals, nil
 }
 
-func (r *BillingRegisterRepository) listPackages(ctx context.Context, registerID uuid.UUID) ([]domain.ClosingDocumentPackage, error) {
+func (r *BillingRegisterRepository) listPackages(ctx context.Context, registerID, tenantID uuid.UUID) ([]domain.ClosingDocumentPackage, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, tenant_id, register_id, package_number, package_type, status, created_at
-		FROM billing.closing_document_packages WHERE register_id = $1 ORDER BY created_at ASC
-	`, registerID)
+		FROM billing.closing_document_packages WHERE register_id = $1 AND tenant_id = $2 ORDER BY created_at ASC
+	`, registerID, tenantID)
 	if err != nil {
 		return nil, mapDBError(err)
 	}
@@ -520,12 +485,12 @@ func (r *BillingRegisterRepository) listPackages(ctx context.Context, registerID
 	return scanPackages(rows)
 }
 
-func (r *BillingRegisterRepository) listInvoices(ctx context.Context, registerID uuid.UUID) ([]domain.Invoice, error) {
+func (r *BillingRegisterRepository) listInvoices(ctx context.Context, registerID, tenantID uuid.UUID) ([]domain.Invoice, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, tenant_id, register_id, invoice_number, invoice_date, seller_company_id, buyer_company_id,
 			total_amount, currency_code, status, document_id, created_at
-		FROM billing.invoices WHERE register_id = $1 ORDER BY created_at ASC
-	`, registerID)
+		FROM billing.invoices WHERE register_id = $1 AND tenant_id = $2 ORDER BY created_at ASC
+	`, registerID, tenantID)
 	if err != nil {
 		return nil, mapDBError(err)
 	}
@@ -533,12 +498,12 @@ func (r *BillingRegisterRepository) listInvoices(ctx context.Context, registerID
 	return scanInvoices(rows)
 }
 
-func (r *BillingRegisterRepository) listActs(ctx context.Context, registerID uuid.UUID) ([]domain.Act, error) {
+func (r *BillingRegisterRepository) listActs(ctx context.Context, registerID, tenantID uuid.UUID) ([]domain.Act, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, tenant_id, register_id, act_number, act_date, seller_company_id, buyer_company_id,
 			service_description, total_amount, currency_code, status, document_id, created_at
-		FROM billing.acts WHERE register_id = $1 ORDER BY created_at ASC
-	`, registerID)
+		FROM billing.acts WHERE register_id = $1 AND tenant_id = $2 ORDER BY created_at ASC
+	`, registerID, tenantID)
 	if err != nil {
 		return nil, mapDBError(err)
 	}
@@ -546,12 +511,12 @@ func (r *BillingRegisterRepository) listActs(ctx context.Context, registerID uui
 	return scanActs(rows)
 }
 
-func (r *BillingRegisterRepository) listVATInvoices(ctx context.Context, registerID uuid.UUID) ([]domain.VATInvoice, error) {
+func (r *BillingRegisterRepository) listVATInvoices(ctx context.Context, registerID, tenantID uuid.UUID) ([]domain.VATInvoice, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, tenant_id, register_id, vat_invoice_number, vat_invoice_date, seller_company_id, buyer_company_id,
 			amount_without_vat, vat_rate, vat_amount, amount_with_vat, status, document_id, created_at
-		FROM billing.vat_invoices WHERE register_id = $1 ORDER BY created_at ASC
-	`, registerID)
+		FROM billing.vat_invoices WHERE register_id = $1 AND tenant_id = $2 ORDER BY created_at ASC
+	`, registerID, tenantID)
 	if err != nil {
 		return nil, mapDBError(err)
 	}
@@ -559,12 +524,12 @@ func (r *BillingRegisterRepository) listVATInvoices(ctx context.Context, registe
 	return scanVATInvoices(rows)
 }
 
-func (r *BillingRegisterRepository) listUPDs(ctx context.Context, registerID uuid.UUID) ([]domain.UPDDocument, error) {
+func (r *BillingRegisterRepository) listUPDs(ctx context.Context, registerID, tenantID uuid.UUID) ([]domain.UPDDocument, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, tenant_id, register_id, upd_number, upd_date, seller_company_id, buyer_company_id,
 			function_code, amount_without_vat, vat_rate, vat_amount, amount_with_vat, status, document_id, created_at
-		FROM billing.upd_documents WHERE register_id = $1 ORDER BY created_at ASC
-	`, registerID)
+		FROM billing.upd_documents WHERE register_id = $1 AND tenant_id = $2 ORDER BY created_at ASC
+	`, registerID, tenantID)
 	if err != nil {
 		return nil, mapDBError(err)
 	}

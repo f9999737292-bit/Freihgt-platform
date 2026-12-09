@@ -16,6 +16,8 @@ import (
 type mockRegisterStore struct {
 	createFn                   func(ctx context.Context, in domain.CreateBillingRegisterInput) (*domain.BillingRegister, error)
 	getByIDAndTenantFn         func(ctx context.Context, id, tenantID uuid.UUID) (*domain.BillingRegister, error)
+	getDetailByTenantFn        func(ctx context.Context, id, tenantID uuid.UUID) (*repository.RegisterDetail, error)
+	getDetailByTenantCalls     int
 	addItemFn                  func(ctx context.Context, registerID uuid.UUID, amounts domain.ItemAmounts, in domain.CreateBillingRegisterItemInput) (*domain.BillingRegisterItem, error)
 	calculateForActorFn        func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
 	approveForActorFn          func(ctx context.Context, registerID uuid.UUID, actor domain.SettlementActorInput) (*domain.BillingRegister, error)
@@ -38,7 +40,7 @@ func (m *mockRegisterStore) Create(ctx context.Context, in domain.CreateBillingR
 	}
 	return m.createFn(ctx, in)
 }
-func (m *mockRegisterStore) GetDetail(context.Context, uuid.UUID) (*repository.RegisterDetail, error) {
+func (m *mockRegisterStore) GetDetail(context.Context, uuid.UUID, uuid.UUID) (*repository.RegisterDetail, error) {
 	return nil, nil
 }
 func (m *mockRegisterStore) List(context.Context, domain.ListBillingRegistersFilter) ([]domain.BillingRegister, int, error) {
@@ -98,8 +100,12 @@ func (m *mockRegisterStore) IncludeSettlement(context.Context, uuid.UUID, uuid.U
 func (m *mockRegisterStore) RemoveSettlement(context.Context, uuid.UUID, uuid.UUID, domain.SettlementActorInput) (*domain.BillingRegister, error) {
 	return nil, nil
 }
-func (m *mockRegisterStore) GetDetailByTenant(context.Context, uuid.UUID, uuid.UUID) (*repository.RegisterDetail, error) {
-	return nil, nil
+func (m *mockRegisterStore) GetDetailByTenant(ctx context.Context, id, tenantID uuid.UUID) (*repository.RegisterDetail, error) {
+	m.getDetailByTenantCalls++
+	if m.getDetailByTenantFn == nil {
+		return nil, nil
+	}
+	return m.getDetailByTenantFn(ctx, id, tenantID)
 }
 func (m *mockRegisterStore) SimulateRegisterAuditFailureForTest(context.Context, uuid.UUID, uuid.UUID) error {
 	return nil

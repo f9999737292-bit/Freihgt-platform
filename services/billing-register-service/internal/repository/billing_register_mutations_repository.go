@@ -56,7 +56,7 @@ func (r *BillingRegisterRepository) CalculateForActor(ctx context.Context, regis
 		if err := domain.ValidateCalculateRegisterStatus(reg.Status); err != nil {
 			return err
 		}
-		totals, err := sumItemTotalsTx(ctx, tx, registerID)
+		totals, err := sumItemTotalsTx(ctx, tx, registerID, actor.TenantID)
 		if err != nil {
 			return err
 		}
@@ -226,12 +226,12 @@ func (r *BillingRegisterRepository) SyncPaidFromPaymentObligation(ctx context.Co
 	return result, err
 }
 
-func sumItemTotalsTx(ctx context.Context, tx pgx.Tx, registerID uuid.UUID) (registerTotals, error) {
+func sumItemTotalsTx(ctx context.Context, tx pgx.Tx, registerID, tenantID uuid.UUID) (registerTotals, error) {
 	const query = `
 		SELECT COALESCE(SUM(amount_without_vat),0), COALESCE(SUM(vat_amount),0), COALESCE(SUM(amount_with_vat),0)
-		FROM billing.billing_register_items WHERE register_id = $1`
+		FROM billing.billing_register_items WHERE register_id = $1 AND tenant_id = $2`
 	var totals registerTotals
-	if err := tx.QueryRow(ctx, query, registerID).Scan(&totals.TotalWithoutVAT, &totals.VATAmount, &totals.TotalWithVAT); err != nil {
+	if err := tx.QueryRow(ctx, query, registerID, tenantID).Scan(&totals.TotalWithoutVAT, &totals.VATAmount, &totals.TotalWithVAT); err != nil {
 		return registerTotals{}, mapDBError(err)
 	}
 	return totals, nil

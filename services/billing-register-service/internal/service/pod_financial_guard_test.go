@@ -507,7 +507,7 @@ func (s *registerStub) Create(context.Context, domain.CreateBillingRegisterInput
 func (s *registerStub) CreateWithAudit(context.Context, domain.CreateBillingRegisterInput, domain.SettlementActorInput) (*domain.BillingRegister, error) {
 	return nil, nil
 }
-func (s *registerStub) GetDetail(context.Context, uuid.UUID) (*repository.RegisterDetail, error) {
+func (s *registerStub) GetDetail(context.Context, uuid.UUID, uuid.UUID) (*repository.RegisterDetail, error) {
 	return nil, nil
 }
 func (s *registerStub) List(context.Context, domain.ListBillingRegistersFilter) ([]domain.BillingRegister, int, error) {
