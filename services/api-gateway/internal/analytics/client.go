@@ -67,7 +67,9 @@ func (c *Client) GetKPI(ctx context.Context, kpiID, tenantID, rawQuery string, s
 			return 0, nil, errUnavailable
 		}
 		req.Header.Set("X-Analytics-Scope", analyticsrbac.ScopeTenant)
-	case analyticsrbac.ScopeShipper, analyticsrbac.ScopeCarrier:
+	case analyticsrbac.ScopeCarrier:
+		return 0, nil, errUnavailable
+	case analyticsrbac.ScopeShipper:
 		parsed, err := uuid.Parse(scope.CompanyID)
 		if err != nil || parsed == uuid.Nil {
 			return 0, nil, errUnavailable

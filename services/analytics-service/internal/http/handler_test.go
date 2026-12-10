@@ -252,8 +252,8 @@ func TestCompanyScopeDeniesUnverifiedReturnAndRedirect(t *testing.T) {
 	if redirect.Code != http.StatusForbidden {
 		t.Fatalf("redirect status=%d body=%s", redirect.Code, redirect.Body.String())
 	}
-	total := companyRequest(t, router, "/v1/analytics/kpis/OPS_SHIPMENTS_TOTAL", kpi.ScopeCarrier, company, other)
-	if total.Code != http.StatusOK || got.Kind != kpi.ScopeCarrier || got.CompanyID != company {
+	total := companyRequest(t, router, "/v1/analytics/kpis/OPS_SHIPMENTS_TOTAL", kpi.ScopeShipper, company, other)
+	if total.Code != http.StatusOK || got.Kind != kpi.ScopeShipper || got.CompanyID != company {
 		t.Fatalf("status=%d scope=%+v body=%s", total.Code, got, total.Body.String())
 	}
 	if strings.Contains(total.Body.String(), other) {
@@ -284,9 +284,13 @@ func TestCompanyScopeWithTenantDispositionFailsClosed(t *testing.T) {
 		ReturnCaseCount:  1,
 		DispositionScope: kpi.DispositionScopeTenant,
 	}})
-	rec := companyRequest(t, router, "/v1/analytics/kpis/OPS_RETURN_CASES", kpi.ScopeCarrier, company, "")
+	rec := companyRequest(t, router, "/v1/analytics/kpis/OPS_RETURN_CASES", kpi.ScopeShipper, company, "")
 	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), `"value"`) || strings.Contains(rec.Body.String(), `"kpiId"`) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	carrier := companyRequest(t, router, "/v1/analytics/kpis/OPS_SHIPMENTS_TOTAL", kpi.ScopeCarrier, company, "")
+	if carrier.Code != http.StatusForbidden || strings.Contains(carrier.Body.String(), `"value"`) || strings.Contains(carrier.Body.String(), `"shipmentTotal"`) {
+		t.Fatalf("carrier status=%d body=%s", carrier.Code, carrier.Body.String())
 	}
 }
 

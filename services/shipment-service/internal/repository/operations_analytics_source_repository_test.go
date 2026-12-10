@@ -1,8 +1,12 @@
 package repository
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/freight-platform/shipment-service/internal/domain"
 )
@@ -83,5 +87,22 @@ func TestOperationsAnalyticsCompanyScopeStatementDoesNotReadCases(t *testing.T) 
 	}
 	if strings.Contains(sql, "delivery_disposition_cases") {
 		t.Fatal("company scope must not read disposition cases")
+	}
+}
+
+type denyQuery struct{}
+
+func (denyQuery) QueryRow(context.Context, string, ...any) pgx.Row {
+	panic("carrier scope must not query")
+}
+
+func TestCarrierScopeDoesNotQuery(t *testing.T) {
+	repo := NewOperationsAnalyticsSourceRepository(denyQuery{})
+	_, err := repo.OperationsFoundation(context.Background(), uuid.New(), domain.AnalyticsReadScope{
+		Kind:      domain.AnalyticsScopeCarrier,
+		CompanyID: uuid.New(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "analytics company scope is not available") {
+		t.Fatalf("err=%v", err)
 	}
 }

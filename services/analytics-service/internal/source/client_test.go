@@ -50,7 +50,9 @@ func TestClientValidatesSource(t *testing.T) {
 func TestClientSendsServerOwnedCompanyScope(t *testing.T) {
 	const company = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	var scope, gotCompany, clientCompany string
+	var hits int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
 		scope = r.Header.Get("X-Analytics-Scope")
 		gotCompany = r.Header.Get("X-Analytics-Company-ID")
 		clientCompany = r.Header.Get("X-Company-ID")
@@ -60,9 +62,13 @@ func TestClientSendsServerOwnedCompanyScope(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewClient(config.Config{ShipmentURL: server.URL, SourceCallerToken: "secret", SourceTimeout: time.Second})
-	snap, err := client.Fetch(context.Background(), tenantA, kpi.ReadScope{Kind: kpi.ScopeCarrier, CompanyID: company})
-	if err != nil || scope != kpi.ScopeCarrier || gotCompany != company || clientCompany != "" || snap.DispositionScope != kpi.DispositionScopeUnavailable {
+	snap, err := client.Fetch(context.Background(), tenantA, kpi.ReadScope{Kind: kpi.ScopeShipper, CompanyID: company})
+	if err != nil || scope != kpi.ScopeShipper || gotCompany != company || clientCompany != "" || snap.DispositionScope != kpi.DispositionScopeUnavailable {
 		t.Fatalf("err=%v scope=%s company=%s client=%s snap=%+v", err, scope, gotCompany, clientCompany, snap)
+	}
+	before := hits
+	if _, err := client.Fetch(context.Background(), tenantA, kpi.ReadScope{Kind: kpi.ScopeCarrier, CompanyID: company}); err == nil || hits != before {
+		t.Fatalf("carrier fetch err=%v hits=%d before=%d", err, hits, before)
 	}
 	leaked := completeSource(tenantA, 2, 1, 1, 1, 0)
 	leaked["dispositionScope"] = "UNAVAILABLE"

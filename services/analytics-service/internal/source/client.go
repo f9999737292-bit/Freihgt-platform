@@ -75,7 +75,9 @@ func (c *Client) Fetch(ctx context.Context, tenantID string, scope kpi.ReadScope
 			return kpi.Snapshot{}, &Error{Reason: "inconsistent"}
 		}
 		req.Header.Set("X-Analytics-Scope", kpi.ScopeTenant)
-	case kpi.ScopeShipper, kpi.ScopeCarrier:
+	case kpi.ScopeCarrier:
+		return kpi.Snapshot{}, &Error{Reason: "unavailable"}
+	case kpi.ScopeShipper:
 		parsed, err := uuid.Parse(scope.CompanyID)
 		if err != nil || parsed == uuid.Nil {
 			return kpi.Snapshot{}, &Error{Reason: "inconsistent"}

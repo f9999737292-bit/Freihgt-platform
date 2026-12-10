@@ -129,12 +129,15 @@ func TestAnalyticsGatewayAccessAndSpoofing(t *testing.T) {
 			}
 		})
 	}
+	// AN-SEC-003/014/015: carrier operations analytics is denied for this release.
+	// The previous 200 CARRIER result is an intentional policy change.
 	for _, role := range []string{"CARRIER_ADMIN", "CARRIER_DISPATCHER", "CARRIER_ACCOUNTANT"} {
-		t.Run(role, func(t *testing.T) {
+		t.Run(role+" denied", func(t *testing.T) {
 			setFixture(identityFixture{companies: []map[string]any{companyItem(carrierA, "CARRIER", role)}})
+			before := seen.calls
 			rec := serveAnalytics(t, router, token, tenantB, "spoof-token", "shipment-service")
-			if rec.Code != http.StatusOK || seen.scope != "CARRIER" || seen.company != carrierA || seen.clientCompany != "" || seen.tenant != tenantA {
-				t.Fatalf("status=%d scope=%s company=%s client=%s tenant=%s body=%s", rec.Code, seen.scope, seen.company, seen.clientCompany, seen.tenant, rec.Body.String())
+			if rec.Code != http.StatusForbidden || seen.calls != before || strings.Contains(rec.Body.String(), `"value"`) {
+				t.Fatalf("status=%d calls=%d body=%s", rec.Code, seen.calls, rec.Body.String())
 			}
 		})
 	}
@@ -167,14 +170,32 @@ func TestAnalyticsGatewayAccessAndSpoofing(t *testing.T) {
 			t.Fatalf("status=%d calls=%d body=%s", rec.Code, seen.calls, rec.Body.String())
 		}
 	})
-	t.Run("shipper and carrier denied", func(t *testing.T) {
+	t.Run("carrier membership does not widen a shipper", func(t *testing.T) {
 		setFixture(identityFixture{companies: []map[string]any{
 			companyItem(shipperA, "SHIPPER", "SHIPPER_ADMIN"),
 			companyItem(carrierA, "CARRIER", "CARRIER_ADMIN"),
 		}})
+		rec := serveAnalytics(t, router, token, tenantB, "spoof-token", "shipment-service")
+		if rec.Code != http.StatusOK || seen.scope != "SHIPPER" || seen.company != shipperA || seen.clientCompany != "" || seen.tenant != tenantA {
+			t.Fatalf("status=%d scope=%s company=%s client=%s tenant=%s body=%s", rec.Code, seen.scope, seen.company, seen.clientCompany, seen.tenant, rec.Body.String())
+		}
+	})
+	t.Run("AN-SEC-019 procurement on shipper company denied", func(t *testing.T) {
+		setFixture(identityFixture{companies: []map[string]any{companyItem(shipperA, "SHIPPER", "PROCUREMENT_MANAGER")}})
+		before := seen.calls
+		rec := serveAnalytics(t, router, token, tenantB, "spoof-token", "shipment-service")
+		if rec.Code != http.StatusForbidden || seen.calls != before {
+			t.Fatalf("status=%d calls=%d body=%s", rec.Code, seen.calls, rec.Body.String())
+		}
+	})
+	t.Run("AN-SEC-020 two shipper companies denied", func(t *testing.T) {
+		setFixture(identityFixture{companies: []map[string]any{
+			companyItem(shipperA, "SHIPPER", "SHIPPER_ADMIN"),
+			companyItem(carrierB, "SHIPPER", "SHIPPER_LOGIST"),
+		}})
 		before := seen.calls
 		rec := serveAnalytics(t, router, token, "", "", "")
-		if rec.Code != http.StatusForbidden || seen.calls != before {
+		if rec.Code != http.StatusForbidden || seen.calls != before || strings.Contains(rec.Body.String(), shipperA) || strings.Contains(rec.Body.String(), carrierB) {
 			t.Fatalf("status=%d calls=%d body=%s", rec.Code, seen.calls, rec.Body.String())
 		}
 	})

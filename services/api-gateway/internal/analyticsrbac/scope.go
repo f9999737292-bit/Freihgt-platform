@@ -69,15 +69,16 @@ func Resolve(tenantRoles []string, memberships []Membership) (Scope, error) {
 	return *chosen, nil
 }
 
+// qualify grants operations analytics only for the canonical shipper customer
+// roles on one SHIPPER company. Those roles match
+// companycontext.MembershipAllowsShipperShipmentRead. PROCUREMENT_MANAGER is
+// not a shipper customer role. Carrier roles stay denied: carrier_company_id
+// is a mutable current pointer and is not historical execution authority.
 func qualify(companyType string, roles []string) (string, bool) {
 	switch strings.ToUpper(strings.TrimSpace(companyType)) {
 	case "SHIPPER":
 		if hasRole(roles, "SHIPPER_ADMIN", "SHIPPER_LOGIST") {
 			return ScopeShipper, true
-		}
-	case "CARRIER":
-		if hasRole(roles, "CARRIER_ADMIN", "CARRIER_DISPATCHER", "CARRIER_ACCOUNTANT") {
-			return ScopeCarrier, true
 		}
 	}
 	return "", false

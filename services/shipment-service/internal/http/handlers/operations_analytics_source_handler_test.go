@@ -275,19 +275,32 @@ func TestOperationsAnalyticsCompanyScopeIgnoresClientCompany(t *testing.T) {
 		t.Fatalf("client company status %d tenant %s", missingRec.Code, stub.tenant)
 	}
 
+	carrierReq := httptest.NewRequest(http.MethodGet, OperationsFoundationV2Path+"?carrier_company_id="+other.String(), nil)
+	carrierReq.Header.Set("X-Internal-Service-Token", callerToken)
+	carrierReq.Header.Set("X-Internal-Service-Name", AuthorizedAnalyticsCaller)
+	carrierReq.Header.Set("X-Tenant-ID", tenant.String())
+	carrierReq.Header.Set("X-Company-ID", other.String())
+	carrierReq.Header.Set("X-Analytics-Scope", domain.AnalyticsScopeCarrier)
+	carrierReq.Header.Set("X-Analytics-Company-ID", own.String())
+	carrierRec := httptest.NewRecorder()
+	router.ServeHTTP(carrierRec, carrierReq)
+	if carrierRec.Code != http.StatusForbidden || stub.tenant != uuid.Nil || strings.Contains(carrierRec.Body.String(), `"shipmentTotal"`) {
+		t.Fatalf("carrier status %d tenant %s body %s", carrierRec.Code, stub.tenant, carrierRec.Body.String())
+	}
+
 	req := httptest.NewRequest(http.MethodGet, OperationsFoundationV2Path+"?carrier_company_id="+other.String(), nil)
 	req.Header.Set("X-Internal-Service-Token", callerToken)
 	req.Header.Set("X-Internal-Service-Name", AuthorizedAnalyticsCaller)
 	req.Header.Set("X-Tenant-ID", tenant.String())
 	req.Header.Set("X-Company-ID", other.String())
-	req.Header.Set("X-Analytics-Scope", domain.AnalyticsScopeCarrier)
+	req.Header.Set("X-Analytics-Scope", domain.AnalyticsScopeShipper)
 	req.Header.Set("X-Analytics-Company-ID", own.String())
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d %s", rec.Code, rec.Body.String())
 	}
-	if stub.scope.Kind != domain.AnalyticsScopeCarrier || stub.scope.CompanyID != own {
+	if stub.scope.Kind != domain.AnalyticsScopeShipper || stub.scope.CompanyID != own {
 		t.Fatalf("scope %+v", stub.scope)
 	}
 	var snap domain.OperationsAnalyticsSourceSnapshot

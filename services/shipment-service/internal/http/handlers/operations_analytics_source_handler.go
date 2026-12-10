@@ -139,7 +139,9 @@ func resolveAnalyticsReadScope(r *http.Request) (domain.AnalyticsReadScope, erro
 			return domain.AnalyticsReadScope{}, apperrors.Forbidden("analytics company scope is not available")
 		}
 		return domain.AnalyticsReadScope{Kind: kind}, nil
-	case domain.AnalyticsScopeShipper, domain.AnalyticsScopeCarrier:
+	case domain.AnalyticsScopeCarrier:
+		return domain.AnalyticsReadScope{}, apperrors.Forbidden("analytics company scope is not available")
+	case domain.AnalyticsScopeShipper:
 		companyID, err := uuid.Parse(companyRaw)
 		if err != nil || companyID == uuid.Nil {
 			return domain.AnalyticsReadScope{}, apperrors.Forbidden("analytics company scope is not available")

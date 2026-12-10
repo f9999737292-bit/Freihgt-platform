@@ -71,7 +71,9 @@ func BindDispositionScope(snap *OperationsAnalyticsSourceSnapshot, scope Analyti
 			return apperrors.Internal("analytics source snapshot is inconsistent", nil)
 		}
 		return nil
-	case AnalyticsScopeShipper, AnalyticsScopeCarrier:
+	case AnalyticsScopeCarrier:
+		return apperrors.Forbidden("analytics company scope is not available")
+	case AnalyticsScopeShipper:
 		if scope.CompanyID == uuid.Nil {
 			return apperrors.Forbidden("analytics company scope is not available")
 		}

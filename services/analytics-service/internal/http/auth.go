@@ -71,7 +71,9 @@ func verifiedScope(kind, companyID string) (scopeValue, error) {
 			return scopeValue{}, apperrors.Forbidden("analytics company scope is not available")
 		}
 		return scopeValue{Kind: kind}, nil
-	case "SHIPPER", "CARRIER":
+	case "CARRIER":
+		return scopeValue{}, apperrors.Forbidden("analytics company scope is not available")
+	case "SHIPPER":
 		parsed, err := uuid.Parse(companyID)
 		if err != nil || parsed == uuid.Nil {
 			return scopeValue{}, apperrors.Forbidden("analytics company scope is not available")

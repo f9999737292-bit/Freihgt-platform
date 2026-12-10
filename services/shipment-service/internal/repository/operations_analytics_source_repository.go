@@ -245,7 +245,9 @@ func (r *OperationsAnalyticsSourceRepository) OperationsFoundation(ctx context.C
 			&carriersJSON,
 		)
 		snap.DispositionScope = domain.DispositionScopeTenant
-	case domain.AnalyticsScopeShipper, domain.AnalyticsScopeCarrier:
+	case domain.AnalyticsScopeCarrier:
+		return domain.OperationsAnalyticsSourceSnapshot{}, apperrors.Forbidden("analytics company scope is not available")
+	case domain.AnalyticsScopeShipper:
 		if scope.CompanyID == uuid.Nil {
 			return domain.OperationsAnalyticsSourceSnapshot{}, apperrors.Forbidden("analytics company scope is not available")
 		}

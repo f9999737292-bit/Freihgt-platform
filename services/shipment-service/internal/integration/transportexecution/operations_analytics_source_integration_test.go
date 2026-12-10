@@ -333,17 +333,9 @@ func TestOperationsAnalyticsSourcePickupAndCarriers(t *testing.T) {
 	if legacy.ShipmentTotal != 6 || legacy.OnTimeDeliveryDenominator != 4 || legacy.OnTimeDeliveryNumerator != 3 || legacy.OnTimePickupDenominator != 0 || legacy.OnTimePickupNumerator != 0 || legacy.Carriers != nil {
 		t.Fatalf("SRC03B_14 %+v", legacy)
 	}
-	own := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeCarrier, graphA.carrier)
-	if own.ShipmentTotal != 3 || own.DispositionScope != domain.DispositionScopeUnavailable || own.ReturnCaseCount != 0 || own.RedirectCaseCount != 0 || len(own.Carriers) != 1 || own.Carriers[0].CarrierCompanyID != graphA.carrier {
-		t.Fatalf("carrier scope %+v", own)
-	}
-	if own.OnTimePickupDenominator != 2 || own.OnTimePickupNumerator != 2 || own.OnTimeDeliveryDenominator != 2 || own.OnTimeDeliveryNumerator != 1 {
-		t.Fatalf("carrier punctuality %+v", own)
-	}
-	otherCarrier := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeCarrier, carrierB)
-	if otherCarrier.ShipmentTotal != 2 || len(otherCarrier.Carriers) != 1 || otherCarrier.Carriers[0].CarrierCompanyID != carrierB {
-		t.Fatalf("other carrier %+v", otherCarrier)
-	}
+	// AN-SEC-003/014/015: carrier scope is denied before SQL. carrier_company_id is not historical authority.
+	expectAnalyticsSourceDenied(t, router, tenantA, domain.AnalyticsScopeCarrier, graphA.carrier)
+	expectAnalyticsSourceDenied(t, router, tenantA, domain.AnalyticsScopeCarrier, carrierB)
 	shipper := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeShipper, graphA.shipper)
 	if shipper.ShipmentTotal != 6 || len(shipper.Carriers) != 2 || shipper.DispositionScope != domain.DispositionScopeUnavailable {
 		t.Fatalf("shipper scope %+v", shipper)
@@ -364,9 +356,22 @@ func TestOperationsAnalyticsSourcePickupAndCarriers(t *testing.T) {
 	if otherShipper.ShipmentTotal != 1 || len(otherShipper.Carriers) != 1 || otherShipper.Carriers[0].CarrierCompanyID != carrierB {
 		t.Fatalf("second shipper saw the first shipper population %+v", otherShipper)
 	}
-	crossTenant := readAnalyticsSourceScoped(t, router, tenantB, domain.AnalyticsScopeCarrier, graphA.carrier)
-	if crossTenant.ShipmentTotal != 0 || len(crossTenant.Carriers) != 0 {
-		t.Fatalf("cross tenant company %+v", crossTenant)
+	expectAnalyticsSourceDenied(t, router, tenantB, domain.AnalyticsScopeCarrier, graphA.carrier)
+}
+
+func expectAnalyticsSourceDenied(t *testing.T, router http.Handler, tenantID uuid.UUID, kind string, companyID uuid.UUID) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/internal/v1/analytics/operations-foundation-v2?tenant_id="+uuid.NewString(), nil)
+	req.Header.Set("X-Internal-Service-Token", "analytics-source-caller")
+	req.Header.Set("X-Internal-Service-Name", "analytics-service")
+	req.Header.Set("X-Tenant-ID", tenantID.String())
+	req.Header.Set("X-Company-ID", uuid.NewString())
+	req.Header.Set("X-Analytics-Scope", kind)
+	req.Header.Set("X-Analytics-Company-ID", companyID.String())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), `"shipmentTotal"`) {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 }
 
