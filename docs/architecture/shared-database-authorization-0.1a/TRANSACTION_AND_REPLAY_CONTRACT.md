@@ -1,4 +1,4 @@
-# Transaction and replay contract (R2)
+# Transaction and replay contract (R3)
 
 ## Principles
 
@@ -8,8 +8,11 @@
 4. Pre-transaction grant check alone is **not** authority
 5. **POST_LOCK_AUTHORIZATION_REQUIRED=YES**
 6. Lock graph: `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`  
-   `GLOBAL_LOCK_ORDER_ACCEPTED=NO_PENDING_C_G_J`
+   `GLOBAL_LOCK_ORDER_ACCEPTED=NO`
 7. Marker before action lock; bidirectional SAVEPOINT tuple — `DWL_SHARED_GRANT_ADDENDUM_DRAFT.md`
+8. Billing include-in-register follows **Alternative A** (register natural key before execution locks)
+9. Whole-txn deadlock retry `SQLSTATE 40P01` where specified — **not** deadlock-prevention proof
+10. Race-free check-to-effect **not claimed** without runtime evidence
 
 ## Expiry and time source (C-SDA-MED-004)
 
@@ -43,13 +46,19 @@
 ```
 Issue grant
   → BEGIN
-  → Marker INSERT (DWL writer; before action lock)
-  → Domain locks (Shipment or Billing graph; register-first when known)
-  → Post-lock fresh domain read
+  → Marker INSERT (DWL writer; before action lock) [shipment path]
+  → Domain locks:
+       Billing include/known-register: Alternative A / known-register order
+       (register natural-key resolve/lock/unique-wait BEFORE execution)
+       Shipment: execution→revision→action
+  → Post-lock fresh domain read (+ Billing company-match when register locked)
   → Grant lock (if consume) + fresh grant read using clock_timestamp()
+       immediately before consume (after final required domain + grant locks)
   → Consume + idempotency + protected effect (atomic tuple)
   → COMMIT | ROLLBACK
 ```
+
+Any remaining SQL between final authorization validation and protected effect must be identified at implementation; window is minimized but **not** claimed race-free without proof.
 
 ## Atomic effects (bidirectional)
 

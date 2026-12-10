@@ -20,11 +20,16 @@ DISCOVERY_ACCEPTED=YES
 
 | Reference | Value | Notes |
 | --- | --- | --- |
-| PR436 remediation base | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` | Prior published HEAD |
-| `origin/main` (at R1) | `3526c788ce0087a02b6f3dd6307e81e5b202a6d1` | PR437 merge recorded; **H acceptance pending** |
-| PREVIOUS_MAIN | `5f777a1d01b91a563bd162c6b5df305113858dc1` | Pre-PR437 |
-| PR435 PREVIOUS_REFERENCE | `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` | Superseded citation |
-| PR435 REVIEWED_REFERENCE | `229e75e86300b646b70212609ab4238ec26e6889` | Agent G review head; seven B1A docs byte-identical vs previous |
+| PR436 remediation base (remote) | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` | Published Draft PR HEAD |
+| Local R2 HEAD | `5360263b963787ff712a7c9c8159090a893f1447` | Accepted local remediation |
+| `origin/main` (R3 resume) | `269c19169a7d08a457686ff1fab84f85c90091ac` | PR370 merge; **no automatic PR436 resync** |
+| Historical review main (Agent G R2) | `3526c788ce0087a02b6f3dd6307e81e5b202a6d1` | Pre-PR435 merge review context |
+| PR435 PREVIOUS_REFERENCE | `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` | Historical superseded citation only |
+| PR435 ACCEPTED_FEATURE_REFERENCE | `97c0b5b3b96b506985a87c76f7c19cd4f40bee8d` | **Current accepted feature head (G-SDA-LOW-002)** |
+| PR435 MERGED_MAIN_REFERENCE | `01cc16cc111d6974061a79493b0be59181f36991` | Merge commit on main |
+| PR435 BYTE_IDENTITY_REFERENCE | `229e75e86300b646b70212609ab4238ec26e6889` | Seven B1A docs byte-identical where applicable |
+| PR435_MERGED | YES | Do not cite as OPEN DRAFT |
+| B1B1_LOCAL_HEAD (independent) | `67792f2120f51df3dcd1147572e0f541c223ab5b` | Not modified by this package |
 | Migration head | `000108` | Unchanged |
 | E2E schema pin | `108` | Unchanged |
 | Resync of PR436 onto new main | **NOT performed** | Controller: no automatic resync |
@@ -112,17 +117,18 @@ Not accepted as sufficient: single pre-transaction check; session GUC as authori
 Confirmed separate future identities: Shipment runtime LOGIN; Billing runtime LOGIN; Billing outbox worker LOGIN; Document runtime; Trusted grant issuer; Restricted POD writer NOLOGIN owner; Restricted Billing Authority NOLOGIN owner; Migration administrator.  
 Rules: minimal privileges; forbidden SUPERUSER/BYPASSRLS/unauthorized SET ROLE; no shared freight fallback; credential + pool + process isolation. **No roles created.**
 
-## Billing compatibility (PR435 REVIEWED_REFERENCE `229e75e8`)
+## Billing compatibility (PR435 ACCEPTED_FEATURE `97c0b5b3`; merged `01cc16cc`; byte-identity `229e75e8`)
 
 | Track | Shared-grant stance |
 | --- | --- |
-| B1B-1 predicate remediation | Independent (AUTH-C010); `B1B1_IMPLEMENTATION_AUTHORIZED=NO` |
+| B1B-1 predicate remediation | Independent (AUTH-C010); B1B-1 local work preserved; not edited here |
 | B1B-2 dedicated identity foundation | Required (AUTH-C005) |
-| B1B-3 shared grant dependency | Depends on AUTH-0.2* after J + lock-order acceptance |
-| B1C outbox isolation | Required; claim vs per-message authority split; separate process |
+| B1B-3 shared grant dependency | **Blocked** pending architecture + runtime proof; `B1B3_READY=NO` |
+| B1C outbox isolation | Required; claim vs per-message authority split; separate process + credential (two pools insufficient) |
 | Q-XS-01..11 | Family-scoped; buyer/carrier scopes; EXECUTE-only; no 000108 EXECUTE |
 
-PR435 not modified. Prior Billing findings remain open. See `BILLING_ACCEPTANCE_SPECS_B1_036_050.md` (draft only).
+PR435 not modified. Prior Billing findings remain open. See `BILLING_ACCEPTANCE_SPECS_B1_036_050.md` (draft only).  
+R3 Alternative A + company-match: `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`.
 
 ## Proposed implementation sequence (names only; not started)
 
@@ -182,8 +188,8 @@ No migration numbers reserved. No implementation dates.
 | Field | Value |
 | --- | --- |
 | Scope | Q-XS family granularity; B1B-1 independence; B1B-3 dependency; outbox isolation; no broad SELECT/EXECUTE |
-| Reference documents | This file; `SERVICE_AUTHORITY_PROFILES.md`; `IDENTITY_AND_PRIVILEGE_MATRIX.md`; PR435 at `f3caccb0` |
-| Reference HEAD | PR435 `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` |
+| Reference documents | This file; `SERVICE_AUTHORITY_PROFILES.md`; `IDENTITY_AND_PRIVILEGE_MATRIX.md`; PR435 accepted feature `97c0b5b3` / merged `01cc16cc` |
+| Reference HEAD | PR435 `97c0b5b3b96b506985a87c76f7c19cd4f40bee8d` (G-SDA-LOW-002 corrected) |
 | Required decisions | AUTH-C005/009/010 |
 | Open blockers | Billing EXECUTE residual; dedicated identities DOC_ONLY |
 | Required evidence | Per-family authority; B1B-1 not blocked |

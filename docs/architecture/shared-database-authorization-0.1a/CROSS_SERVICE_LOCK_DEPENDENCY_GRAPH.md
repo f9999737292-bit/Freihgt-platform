@@ -1,8 +1,8 @@
-# Cross-service lock dependency graph (design R2)
+# Cross-service lock dependency graph (design R3)
 
-`GLOBAL_LOCK_ORDER_ACCEPTED=NO_PENDING_C_G_J`  
-Addresses C-SDA-MED-001, G-SDA-MED-004, **C-SDA-MED-005**, evidence/grant revocation, cleanup.  
-Source contract restored from main `GLOBAL_TRANSACTION_LOCK_ORDER.md` (PR432 lineage). Not runtime-proven.
+`GLOBAL_LOCK_ORDER_ACCEPTED=NO`  
+Addresses C-SDA-MED-001, G-SDA-MED-004, **C-SDA-MED-005 (Alternative A)**, **G-SDA-MED-006**, evidence/grant revocation, cleanup.  
+Source contract lineage: main `GLOBAL_TRANSACTION_LOCK_ORDER.md` (PR432) + Controller R3 Alternative A. Not runtime-proven.
 
 ## Distinctions
 
@@ -12,6 +12,7 @@ Source contract restored from main `GLOBAL_TRANSACTION_LOCK_ORDER.md` (PR432 lin
 | Fresh read | Re-reads server-owned row; not itself a lock |
 | Grant validation / consumption | After required domain locks |
 | Post-lock authorization | After **last required domain lock** for that operation |
+| Unique-index conflict wait | Can wait like a lock; must not occur while holding execution if that creates include↔close cycles |
 
 ## Authority segment (shared)
 
@@ -27,49 +28,100 @@ Marker INSERT (owner-only; before action lock — C-DWL-031)
   → Revision FOR SHARE
   → Action FOR NO KEY UPDATE
   → Grant row lock (consume mode)
-  → Fresh grant read (expiry/revocation/bindings)
+  → Fresh grant read (expiry/revocation/bindings) using clock_timestamp()
   → Grant consumption + command idempotency + Decision INSERT (same txn)
 ```
 
 **Status:** PROPOSED; not finally accepted.
 
-## Billing paths
+## Billing — known-register sequence (preserved)
 
-### Known register (close / add-item / known include)
+Candidate Billing sequence when register id is already known (close / add-item / known include).  
+**Not** declared globally accepted.
 
 ```
 (1) Register FOR UPDATE
-(2) Items FOR UPDATE (ids ascending) when required
-(3–5) Authority segment FOR SHARE
-(6) Decision fresh read (no lock on old decision)
-(7–9) Documents / intents / evidence FOR SHARE
-(10) Grant validation (+ lock if consuming)
-(11) Financial / register mutation
+(2) Item rows FOR UPDATE (ids ascending) when required
+(3) Execution FOR SHARE (authority segment)
+(4) Revision FOR SHARE
+(5) Action FOR SHARE / FOR NO KEY UPDATE as path requires
+(6) Fresh decision read (no lock on old decision)
+(7–9) Documents / intents / evidence FOR SHARE (evidence before grant on combined paths)
+(10) Scoped grant lock (consume) + post-lock authorization validation
+(11) Grant consume
+(12) Financial mutation
+(13) Commit
 ```
 
-**REGISTER_FIRST_RULE:** When register id is known at start → register (and items) **before** execution locks.
+**REGISTER_FIRST_RULE:** When register is known → register (and items) **before** execution locks.
 
 ### Create-settlement
 
-No register. Starts at authority segment (3). Must never lock a register.
+No register. Starts at authority segment. Must never lock a register.
 
-### Include-in-register paths (C-SDA-MED-005)
+---
 
-| Path | Rule |
+## Include-in-register — Controller Alternative A (C-SDA-MED-005 + G-SDA-MED-006)
+
+**Canonical register natural key:** `(tenant_id, register_number)`  
+Source: `infrastructure/migrations/000006_create_billing_tables.up.sql` → `uq_billing_register_number`.  
+**No** schema change, **no** reservation table, **no** advisory lock namespace in this architecture task.
+
+### Authority-first NEW_REGISTER_PATH — REMOVED
+
+Do **not** take execution (authority segment) locks before resolving/inserting the register by natural key. That former path is superseded by Alternative A.
+
+### Alternative A — required sequence
+
+1. `BEGIN` transaction.  
+2. Resolve register by `tenant_id` + `register_number` **before** any execution locks.  
+3. **Existing register:** acquire register `FOR UPDATE`.  
+4. **Missing register:** resolve or `INSERT` the register **before** execution locks.  
+5. Any unique-index conflict wait on `(tenant_id, register_number)` **must occur before** execution locks.  
+6. Continue through the **known-register** lock order (items → authority segment → …).  
+7. **Revalidate company bindings and register lifecycle** (see company-match below).  
+8. Acquire required item and domain locks in the approved candidate order.  
+9. Perform fresh decision read after required locks.  
+10. Validate and consume scoped grant.  
+11. Apply protected financial mutation.  
+12. `COMMIT`.
+
+### Company-match deny (G-SDA-MED-006)
+
+Register number equality does **not** prove company equality.
+
+After acquiring the register row lock, verify against **server-loaded, tenant-bound settlement party evidence**:
+
+| Check | Rule |
 | --- | --- |
-| KNOWN_REGISTER_PATH | Register (+ items) first, then authority segment … grant … mutation |
-| NEW_REGISTER_PATH | Authority segment + fresh decision first, then **insert new** register only |
-| CONCURRENT_REGISTER_CREATION_PATH / REGISTER_CONFLICT_PATH | If insert conflicts with existing register: **full ROLLBACK**; **retry in a new transaction** that locks that register id **first**, then full order. **Do not** `UPDATE` the existing register in the txn that already holds execution locks |
-| ON CONFLICT UPDATE | **Not** automatically safe after execution lock |
+| `customer_company_id` | Must match validated settlement customer |
+| `contractor_company_id` | Must match validated settlement contractor |
+| On mismatch | **Deny**; no financial item insertion; no unauthorized financial mutation; no grant consumption residue; **no** company reassignment of the existing register |
+| Caller-provided register number | **Not** authority |
 
-#### Conflict detection safety
+Unique key `(tenant_id, register_number)` is **not** changed in this task.
 
-| Concern | Status |
+### Authority denial after INSERT
+
+If a new register was `INSERT`ed in this transaction and later authority validation denies: **`ROLLBACK` the entire transaction**.  
+**No** committed orphan register.  
+Do **not** rely on rollback-and-retry **after** an already unsafe conflict wait (execution held) as the primary safety mechanism.
+
+### Unique conflict / ON CONFLICT
+
+| Rule | Status |
 | --- | --- |
-| Waiting on unique index / register row during conflict detection while holding execution | Can form a cycle with close **before** rollback completes |
-| Safe conflict detection without holding opposing locks | **Not fully specified** → `DESIGN_BLOCKER` remains for conflict-detection mechanism |
-| REGISTER_CONFLICT_DETECTION_SAFETY | `DESIGN_BLOCKER_EXPLICIT` until C/G accept a non-locking probe or always-new-txn retry after any conflict wait |
-| INCLUDE_IN_REGISTER_VS_CLOSE_CYCLE_STATUS | `DOCUMENTED_PENDING_ACCEPTANCE` — remediated by register-first retry rule; not proven |
+| Unique-index wait before execution | **Required** by Alternative A |
+| `ON CONFLICT DO NOTHING` eliminates unique waits | **FALSE** — must not be relied on |
+| `ON CONFLICT UPDATE` after execution | **Forbidden** as safety mechanism |
+| Whole-transaction retry on `SQLSTATE 40P01` | **Required** where deadlock occurs; **not** proof of deadlock prevention |
+| Safe probe without lock | Not required under Alternative A primary path |
+
+`REGISTER_CONFLICT_DETECTION_SAFETY`: design remediated by Alternative A (pending C/G review). Runtime unproven.
+
+`INCLUDE_IN_REGISTER_VS_CLOSE_CYCLE_STATUS`: `DESIGN_REMEDIATED_PENDING_REVIEW` — not proven.
+
+---
 
 ## Revocation paths
 
@@ -112,21 +164,21 @@ No register. Starts at authority segment (3). Must never lock a register.
 
 `CLEANUP_VS_ACTIVE_OPERATION`: DESIGN specified; not accepted; not activatable.
 
-## I1–I5 reanalysis (R2)
+## I1–I5 reanalysis
 
 | ID | Cycle if violated | Design response |
 | --- | --- | --- |
 | I1 | execution↔grant | Domain/execution before grant |
-| I2 | grant↔register | Register before grant when register known |
+| I2 | grant↔register | Register before grant when register involved |
 | I3 | action↔execution | Never action before execution; grant not between them |
 | I4 | evidence↔grant | Evidence before grant on combined/billing paths |
 | I5 | dual FOR UPDATE grant with opposite domain order | Single documented order |
 
-Additional: INCLUDE_IN_REGISTER_VS_CLOSE; CLEANUP_VS_ACTIVE_OPERATION; MARKER_SAVEPOINT_VS_REPEATED_WRITER (see DWL addendum).
+Additional: INCLUDE_IN_REGISTER_VS_CLOSE (Alternative A); CLEANUP_VS_ACTIVE_OPERATION; MARKER_SAVEPOINT_VS_REPEATED_WRITER (DWL addendum).
 
-## Remaining cycles / blockers
+## Remaining blockers
 
-1. Include-in-register conflict-detection wait while holding execution — **DESIGN_BLOCKER** until probe/retry accepted  
-2. Global order not accepted — pending C/G/J  
-3. Cleanup not accepted for activation  
-4. Runtime proofs for I1–I5 / register retry not executed  
+1. Global order not accepted — pending C/G/J (`GLOBAL_LOCK_ORDER_ACCEPTED=NO`)  
+2. Cleanup not accepted for activation  
+3. Runtime proofs for I1–I5 / Alternative A / company-match / PG-R3-01..06 not executed  
+4. Deadlock retry ≠ deadlock prevention proof  

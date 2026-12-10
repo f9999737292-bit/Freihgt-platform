@@ -1,7 +1,10 @@
-# Dedicated identity and privilege matrix (R2)
+# Dedicated identity and privilege matrix (R3)
 
-**DOCS ONLY.** No roles or credentials created.  
-`IMPLEMENTATION_AUTHORIZED=NO`. Remediation: C-SDA-LOW-001, G-SDA-MED-003, C-004 privilege clarity.
+**DOCS ONLY.** No roles or credentials created. No `CREATE ROLE` / `GRANT` / `REVOKE` executed.  
+`IMPLEMENTATION_AUTHORIZED=NO`. Remediation: C-SDA-LOW-001, G-SDA-MED-003, **C-SDA-MED-006**.
+
+Repository-supported Postgres family for this contract: **PostgreSQL 16** (stand/platform images).  
+Authoritative rule (PostgreSQL SELECT / privileges docs): locking clauses require **SELECT** on used columns **and UPDATE privilege on at least one appropriate column** of each table locked with `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE`.
 
 ## Identity summary
 
@@ -17,6 +20,38 @@
 | Migration administrator | LOGIN admin | DDL windows only; **not** long-term restricted-function owner |
 | Cleanup worker (future) | LOGIN | Cleanup contract only; activation forbidden until accepted |
 
+## Row-lock privilege contract (C-SDA-MED-006)
+
+| Statement | SELECT privilege | UPDATE privilege |
+| --- | --- | --- |
+| `SELECT … FOR UPDATE` | Required on each referenced column | Required on **≥1 column** of each locked table |
+| `SELECT … FOR NO KEY UPDATE` | Same | Same (≥1 column) |
+| `SELECT … FOR SHARE` | Same | Same (≥1 column) |
+| `SELECT … FOR KEY SHARE` | Same | Same (≥1 column) |
+
+### Design constraints
+
+| Rule | Value |
+| --- | --- |
+| Broad table `UPDATE` to runtime LOGIN | **FORBIDDEN** |
+| Minimum column UPDATE for locks | Prefer a dedicated non-business lock sentinel column **or** the narrowest existing column justified at implementation review — **not** full-row business UPDATE authority |
+| Technical row-lock privilege ≠ user-level write authority | YES — lock capability must not be treated as authorization to mutate financial/decision business fields |
+| Who holds lock SQL | **NOLOGIN SECURITY DEFINER function owner** body — not Billing/Shipment runtime LOGIN issuing cross-schema DML |
+| Runtime LOGIN | **EXECUTE** on approved entrypoints only (Billing EXECUTE-only profile preserved) |
+| Direct cross-schema DML from Billing runtime | **DENIED** |
+| Migration administrator | May grant narrow column privileges to NOLOGIN owners during controlled DDL windows only |
+| Function execution boundary | `SECURITY DEFINER`; `PUBLIC EXECUTE` revoked; runtime not member of owner role |
+
+### Identity × privilege placement
+
+| Actor | Row-lock SELECT+min UPDATE on domain tables | Business DML on protected tables | Notes |
+| --- | --- | --- | --- |
+| NOLOGIN Decision Writer owner | YES (as required by writer SQL) | Only via function body for approved effects | Runtime LOGIN has no direct lock DML |
+| NOLOGIN Billing Authority owner | YES inside Billing functions for register/items/domain locks | Financial mutation only inside approved functions | Runtime LOGIN: EXECUTE only |
+| Shipment / Billing runtime LOGIN | Direct lock DML **DENIED** on cross-schema / protected writers | Direct protected DML **DENIED** | May hold SELECT on own service tables only if separately justified |
+| Outbox LOGIN | Claim/status/lease tables only | No Q-XS / financial / decision writer | Separate process + credential |
+| Migration admin | DDL/GRANT windows | Not day-to-day owner | Handoff to NOLOGIN owners |
+
 ## Shipment runtime LOGIN — forbidden (explicit)
 
 - Direct **INSERT** on protected decision table  
@@ -28,6 +63,7 @@
 - Grant mint or expansion  
 - Shared freight fallback  
 - SUPERUSER / BYPASSRLS / CREATE  
+- Direct `SELECT … FOR UPDATE` (etc.) on Decision Writer protected tables  
 
 Allowed (minimum intent): `CONNECT`; `EXECUTE` on the single Decision Writer entrypoint when authorized; least-privilege reads on shipment-owned tables **only as justified** by non-writer paths — **not** via decision-table DML.
 
@@ -39,22 +75,21 @@ Owner of the writer function. Runtime LOGIN is **not** a member of this role.
 | --- | --- | --- |
 | Writer function | OWNER / REPLACE | Entrypoint body |
 | Marker table | INSERT (function only); SELECT as needed for conflict | Marker before action lock |
-| `transport_executions` | SELECT (+ lock via SELECT FOR SHARE/UPDATE as used in SQL) | Authority segment; **no** business UPDATE unless existing command path owned elsewhere |
-| `transport_execution_revisions` | SELECT | FOR SHARE |
-| `transport_execution_actions` | SELECT | FOR NO KEY UPDATE requires SELECT; **no** column UPDATE of action business fields by writer unless contract adds it |
+| `transport_executions` | SELECT + UPDATE on ≥1 lock column (C-SDA-MED-006) | Authority segment locks; **no** broad business UPDATE |
+| `transport_execution_revisions` | SELECT + UPDATE on ≥1 lock column | FOR SHARE |
+| `transport_execution_actions` | SELECT + UPDATE on ≥1 lock column | FOR NO KEY UPDATE; **no** unsolicited business field UPDATE |
 | Decision table | INSERT (via function only) | Protected effect |
 | Grant spend / grant catalog tables | SELECT + INSERT spend as designed | Consumption inside function |
 | Sequences for decision id | USAGE/SELECT if serial/identity used | Only if required by INSERT |
-| Parent FK tables touched only by FK | No blanket INSERT/UPDATE | **Do not** grant INSERT/UPDATE on parents merely because FK exists; `FOR KEY SHARE` on insert is taken by Postgres for the inserting role’s rights on referenced keys — verify at implementation that SELECT on referenced PK columns suffices |
-
-**Rule:** Distinguish privileges for `SELECT … FOR SHARE` / `FOR NO KEY UPDATE` (need SELECT, not row UPDATE) from privileges that mutate business rows. No blanket schema-level DML.
+| Parent FK tables | No blanket INSERT/UPDATE | Verify SELECT (+ lock column UPDATE if locking parents) at implementation |
 
 ## Restricted Billing Authority NOLOGIN owner — minimum rights (design)
 
 | Object | Privileges |
 | --- | --- |
 | Per Q-XS / write family functions | OWNER |
-| Cross-schema tables | **None** to runtime; function body uses definer rights narrowly |
+| Cross-schema tables locked in Alternative A / known-register path | SELECT + UPDATE on ≥1 lock column **inside function only** |
+| Billing register / items (owned schema) | SELECT + lock-column UPDATE + mutation rights **only as required by approved financial ops** |
 | Grant validate/spend objects | SELECT/INSERT as designed inside functions |
 | PUBLIC | EXECUTE revoked |
 
@@ -66,8 +101,23 @@ INSERT grants; set revoke flag; no unrestricted business DML; highest credential
 
 ## Migration administrator
 
-DDL in controlled windows; creates NOLOGIN owners; **must not remain** the owner identity for day-to-day restricted functions after handoff to dedicated NOLOGIN owners.
+DDL in controlled windows; creates NOLOGIN owners; grants narrow lock-column UPDATE to owners; **must not remain** the owner identity for day-to-day restricted functions after handoff.
 
 ## PARENT_LOCK_PRIVILEGES_JUSTIFIED
 
-Yes at design level: lock modes require SELECT (and row lock capability inherent to SELECT FOR …); INSERT/UPDATE on parent tables **not** granted by default from this matrix — each must be justified by concrete SQL at implementation and reviewed again.
+Yes at design level under C-SDA-MED-006: locking clauses need SELECT + ≥1-column UPDATE; INSERT/UPDATE on parent business columns **not** granted by default — each must be justified by concrete SQL at implementation and reviewed again.
+
+## Future privilege acceptance specifications (PROPOSED_NOT_RUN)
+
+New IDs (do not reuse AUTH-001..042 / B1-001..050):
+
+| ID | Scenario | Expected |
+| --- | --- | --- |
+| AUTH-043 | Billing runtime LOGIN lacks table UPDATE on transport/register lock targets | Lock SQL as runtime fails / denied |
+| AUTH-044 | Billing Authority NOLOGIN owner can `FOR UPDATE` register with only narrow column UPDATE | Lock succeeds inside function |
+| AUTH-045 | Shipment runtime LOGIN cannot `FOR UPDATE` decision/execution tables directly | Deny |
+| AUTH-046 | Decision Writer owner has SELECT + ≥1-column UPDATE sufficient for authority-segment locks; no broad UPDATE | Lock OK; unauthorized business UPDATE denied |
+| AUTH-047 | Billing runtime cannot direct cross-schema DML even if EXECUTE granted on unrelated functions | Deny |
+| AUTH-048 | PUBLIC EXECUTE absent on restricted writers; freight_migrations not runtime owner | Probe PASS |
+
+All **PROPOSED_NOT_RUN**. No PASS marks.
