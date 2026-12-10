@@ -589,8 +589,21 @@ func (s *CarrierResponseService) runTx(
 		return fn(rfxRepo, answerRepo, s.audit, nil)
 	}
 	return s.tx.Run(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return fn(rfxRepo.WithTx(tx), answerRepo.WithTx(tx), s.audit, tx)
+		// Bind audit to the open transaction. Using the pool-backed recorder while
+		// holding FOR UPDATE locks can exhaust MaxConns under concurrent Submit
+		// (pool wait + row-lock wait deadlock). Mirror LateSubmissionService.auditTx.
+		return fn(rfxRepo.WithTx(tx), answerRepo.WithTx(tx), s.auditTx(tx), tx)
 	})
+}
+
+func (s *CarrierResponseService) auditTx(tx pgx.Tx) AuditRecorder {
+	if tx == nil {
+		return s.audit
+	}
+	if ar, ok := s.audit.(*repository.AuditRepository); ok {
+		return ar.WithTx(tx)
+	}
+	return s.audit
 }
 
 func (s *CarrierResponseService) resolveLatePermission(

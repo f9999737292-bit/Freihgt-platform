@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/freight-platform/api-gateway/internal/analyticsrbac"
+	"github.com/freight-platform/api-gateway/internal/platform/httpredirect"
 )
 
 const gatewayCaller = "api-gateway"
@@ -36,6 +37,13 @@ func NewClient(httpClient *http.Client, baseURL, token string) *Client {
 
 func refuseAnalyticsRedirect(*http.Request, []*http.Request) error {
 	return errors.New("analytics service redirect is not followed")
+}
+
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	if c == nil || c.httpClient == nil || req == nil {
+		return nil, httpredirect.ErrRejected
+	}
+	return httpredirect.Do(c.httpClient, c.baseURL, req)
 }
 
 func (c *Client) GetKPI(ctx context.Context, kpiID, tenantID, rawQuery string, scope analyticsrbac.Scope) (int, []byte, error) {
@@ -70,7 +78,7 @@ func (c *Client) GetKPI(ctx context.Context, kpiID, tenantID, rawQuery string, s
 		return 0, nil, errUnavailable
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return 0, nil, err
 	}

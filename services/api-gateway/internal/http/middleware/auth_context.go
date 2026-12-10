@@ -50,6 +50,7 @@ func StripUntrustedIdentityHeaders(header interface {
 	header.Del("X-Internal-Service-Token")
 	header.Del("X-Platform-Admin")
 	header.Del("X-Role")
+	header.Del("X-Bintrans-Write-Grant")
 	if httpHeader, ok := header.(http.Header); ok {
 		integrationauth.StripUntrustedIntegrationHeaders(httpHeader)
 	}

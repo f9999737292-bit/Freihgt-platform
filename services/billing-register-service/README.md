@@ -23,6 +23,7 @@ Business flow:
 | `DATABASE_URL` | local postgres URL | PostgreSQL connection string |
 | `LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warn`, `error`) |
 | `ENVIRONMENT` | `development` | Runtime environment |
+| `BILLING_POD_PROTECTED_FLOW_ENABLED` | `false` | Protected execution-bound POD gate. Leave unset. There is no live evidence reader; `true` fails closed |
 
 ## Endpoints
 
