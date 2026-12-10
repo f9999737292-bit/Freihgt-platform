@@ -30,6 +30,11 @@ import (
 
 const token = "nlo-1.0d-harness-token"
 
+// ownedDatabaseCleanupSuccess is emitted on stderr only after DROP returns.
+// It records command completion. It does not independently prove the database
+// still existed when DROP DATABASE IF EXISTS ran.
+const ownedDatabaseCleanupSuccess = "OWNED_DATABASE_CLEANUP=SUCCESS"
+
 var (
 	callerTenant  = uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")
 	foreignTenant = uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1")
@@ -354,10 +359,25 @@ func newOwnedCleanup(admin *pgxpool.Pool, name string) func() error {
 			admin.Close()
 			if err != nil {
 				cerr = fmt.Errorf("DROP DATABASE %s failed: %w", name, redactErr(err))
+				return
 			}
+			cerr = reportOwnedCleanupResult(os.Stderr, nil)
 		})
 		return cerr
 	}
+}
+
+func reportOwnedCleanupResult(w io.Writer, dropErr error) error {
+	if dropErr != nil {
+		return dropErr
+	}
+	if w == nil {
+		return fmt.Errorf("owned database cleanup diagnostic writer is missing")
+	}
+	if _, err := fmt.Fprintln(w, ownedDatabaseCleanupSuccess); err != nil {
+		return fmt.Errorf("owned database cleanup diagnostic failed: %w", err)
+	}
+	return nil
 }
 
 func parseAdminConfig(raw string, external bool) (*pgxpool.Config, error) {

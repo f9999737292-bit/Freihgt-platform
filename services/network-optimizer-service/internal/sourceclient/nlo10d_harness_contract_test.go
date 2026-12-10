@@ -3,7 +3,9 @@ package sourceclient
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -100,6 +102,8 @@ func TestNLO10DDedicatedJobPreservesProofGate(t *testing.T) {
 		"pg_isready",
 		"missing named PASS: --- PASS: TestNLO10D_TrackingAndETARealHandlers",
 		"NLO proof contains SKIP or FAIL",
+		"grep -F -q -- 'OWNED_DATABASE_CLEANUP=SUCCESS'",
+		"missing owned database cleanup success line",
 	} {
 		if !strings.Contains(job, needle) {
 			t.Fatalf("dedicated job missing %s", needle)
@@ -170,6 +174,163 @@ func sampleNLO10DLog(names []string) string {
 		fmt.Fprintf(&b, "    --- PASS: TestNLO10D_TrackingAndETARealHandlers/%s (0.00s)\n", name)
 	}
 	return b.String()
+}
+
+func TestOwnedCleanupSuccessDiagnostic(t *testing.T) {
+	const want = "OWNED_DATABASE_CLEANUP=SUCCESS"
+	line, ok := ownedCleanupSuccessDiagnostic("startup\n" + want + "\n")
+	if !ok || line != want {
+		t.Fatalf("diagnostic = %q ok=%t", line, ok)
+	}
+	if _, ok := ownedCleanupSuccessDiagnostic(want + " extra"); ok {
+		t.Fatal("decorated line accepted")
+	}
+	if _, ok := ownedCleanupSuccessDiagnostic("DROP DATABASE nlo10d_0123abcd failed\n"); ok {
+		t.Fatal("failed cleanup accepted")
+	}
+	if _, ok := ownedCleanupSuccessDiagnostic(""); ok {
+		t.Fatal("empty stderr accepted")
+	}
+}
+
+func TestNLOPG03E001_AllRequiredParentsPass(t *testing.T) {
+	if err := nlo03eProofGate(sampleNLO03ELog(nlo03eRequiredParents()), nlo03eRequiredParents()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNLOPG03E002_MissingParentFails(t *testing.T) {
+	names := nlo03eRequiredParents()
+	if err := nlo03eProofGate(sampleNLO03ELog(names[:2]), names); err == nil {
+		t.Fatal("missing parent satisfied the gate")
+	}
+}
+
+func TestNLOPG03E003_SkipFails(t *testing.T) {
+	log := sampleNLO03ELog(nlo03eRequiredParents()) + "--- SKIP: TestNLO03E_Migration000084 (0.00s)\n"
+	if err := nlo03eProofGate(log, nlo03eRequiredParents()); err == nil {
+		t.Fatal("SKIP satisfied the gate")
+	}
+}
+
+func TestNLOPG03E004_FailFails(t *testing.T) {
+	log := "--- FAIL: TestNLO03E_Migration000084 (0.01s)\n" + sampleNLO03ELog(nlo03eRequiredParents()[1:])
+	if err := nlo03eProofGate(log, nlo03eRequiredParents()); err == nil {
+		t.Fatal("FAIL satisfied the gate")
+	}
+}
+
+func TestNLOPG03E005_UnrelatedPassCannotSubstitute(t *testing.T) {
+	log := "" +
+		"--- PASS: TestNLO03E_Migration000084Extra (0.01s)\n" +
+		"--- PASS: TestNLO03E_POSTGRES_ROUNDTRIP_MORE (0.01s)\n" +
+		"--- PASS: TestUnrelated (0.01s)\n" +
+		"ok  \texample.com/service\t0.01s\n"
+	if err := nlo03eProofGate(log, nlo03eRequiredParents()); err == nil {
+		t.Fatal("unrelated PASS lines satisfied the gate")
+	}
+}
+
+func TestNLOPG03E006_PipelineCannotHideProcessFailure(t *testing.T) {
+	job := nlo03eWorkflowJob(t)
+	for _, needle := range []string{
+		"set -o pipefail",
+		"go test -tags=integration ./internal/repository -run TestNLO03E_Migration000084 -count=1 -v | tee",
+		"go test -tags=integration ./internal/service -run 'TestNLO03E|TestNLO03B_089_099' -count=1 -v | tee",
+		"^--- PASS: TestNLO03E_Migration000084( |$)",
+		"TestNLO03E_POSTGRES_ROUNDTRIP",
+		"TestNLO03B_089_099_PostgresPoolAndRunIntegrity",
+		"NLO 0.3E proof contains SKIP or FAIL",
+	} {
+		if !strings.Contains(job, needle) {
+			t.Fatalf("nlo03e job missing %s", needle)
+		}
+	}
+	if strings.Contains(job, "continue-on-error") || strings.Contains(job, "|| true") {
+		t.Fatal("nlo03e job can suppress a failure")
+	}
+	bash := bashExecutable(t)
+	withPipefail := exec.Command(bash, "-c", "set -o pipefail; false | tee /dev/null")
+	if err := withPipefail.Run(); err == nil {
+		t.Fatal("pipefail allowed a failed command through tee")
+	}
+	without := exec.Command(bash, "-c", "set +o pipefail; false | tee /dev/null")
+	if err := without.Run(); err != nil {
+		t.Fatalf("control without pipefail exited non-zero: %v", err)
+	}
+}
+
+func ownedCleanupSuccessDiagnostic(stderr string) (string, bool) {
+	const want = "OWNED_DATABASE_CLEANUP=SUCCESS"
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.TrimSpace(strings.TrimRight(line, "\r")) == want {
+			return want, true
+		}
+	}
+	return "", false
+}
+
+func nlo03eRequiredParents() []string {
+	return []string{
+		"TestNLO03E_Migration000084",
+		"TestNLO03E_POSTGRES_ROUNDTRIP",
+		"TestNLO03B_089_099_PostgresPoolAndRunIntegrity",
+	}
+}
+
+func nlo03eProofGate(log string, required []string) error {
+	if regexp.MustCompile(`(?m)^[[:space:]]*--- (SKIP|FAIL):`).MatchString(log) {
+		return fmt.Errorf("SKIP or FAIL present")
+	}
+	for _, name := range required {
+		re := regexp.MustCompile(`(?m)^--- PASS: ` + regexp.QuoteMeta(name) + `( |$)`)
+		if !re.MatchString(log) {
+			return fmt.Errorf("missing parent %s", name)
+		}
+	}
+	if len(required) != 3 {
+		return fmt.Errorf("expected parent inventory is 3, got %d", len(required))
+	}
+	return nil
+}
+
+func sampleNLO03ELog(names []string) string {
+	var b strings.Builder
+	for _, name := range names {
+		fmt.Fprintf(&b, "--- PASS: %s (0.01s)\n", name)
+	}
+	return b.String()
+}
+
+func nlo03eWorkflowJob(t *testing.T) string {
+	t.Helper()
+	workflow, err := os.ReadFile(filepathFromSourceclient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := workflowJob(string(workflow), "network-optimizer-nlo03e-integration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func bashExecutable(t *testing.T) string {
+	t.Helper()
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, `C:\Program Files\Git\bin\bash.exe`)
+	}
+	if path, err := exec.LookPath("bash"); err == nil {
+		candidates = append(candidates, path)
+	}
+	for _, path := range candidates {
+		if exec.Command(path, "-c", "echo ok").Run() == nil {
+			return path
+		}
+	}
+	t.Fatal("bash is required to prove pipeline failure propagation")
+	return ""
 }
 
 func filepathFromSourceclient() string {

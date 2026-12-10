@@ -544,11 +544,39 @@ jobs:
 
       - name: NLO-0.3E migration integration
         working-directory: services/network-optimizer-service
-        run: go test -tags=integration ./internal/repository -run TestNLO03E_Migration000084 -count=1 -v
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/nlo03e-migration.log"
+          go test -tags=integration ./internal/repository -run TestNLO03E_Migration000084 -count=1 -v | tee "$log"
+          if ! grep -E -q -- '^--- PASS: TestNLO03E_Migration000084( |$)' "$log"; then
+            echo "missing named PASS: --- PASS: TestNLO03E_Migration000084"
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "NLO 0.3E proof contains SKIP or FAIL"
+            exit 1
+          fi
 
       - name: NLO-0.3E service integration
         working-directory: services/network-optimizer-service
-        run: go test -tags=integration ./internal/service -run 'TestNLO03E|TestNLO03B_089_099' -count=1 -v
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/nlo03e-service.log"
+          go test -tags=integration ./internal/service -run 'TestNLO03E|TestNLO03B_089_099' -count=1 -v | tee "$log"
+          required='
+          TestNLO03E_POSTGRES_ROUNDTRIP
+          TestNLO03B_089_099_PostgresPoolAndRunIntegrity
+          '
+          for name in $required; do
+            if ! grep -E -q -- "^--- PASS: ${name}( |$)" "$log"; then
+              echo "missing named PASS: --- PASS: ${name}"
+              exit 1
+            fi
+          done
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "NLO 0.3E proof contains SKIP or FAIL"
+            exit 1
+          fi
 
   network-optimizer-nlo04b-integration:
     name: network-optimizer-nlo04b-integration
@@ -660,6 +688,10 @@ jobs:
               exit 1
             fi
           done
+          if ! grep -F -q -- 'OWNED_DATABASE_CLEANUP=SUCCESS' "$log"; then
+            echo "missing owned database cleanup success line"
+            exit 1
+          fi
 
   network-optimizer-chain-persistence-integration:
     name: network-optimizer-chain-persistence-integration

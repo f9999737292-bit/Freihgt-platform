@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -217,6 +218,48 @@ func TestLookupMigrationsPreserveOrderAndFiles(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestCleanupDiagnosticOnlyAfterSuccessfulDrop(t *testing.T) {
+	var buf bytes.Buffer
+	if err := reportOwnedCleanupResult(&buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != ownedDatabaseCleanupSuccess+"\n" {
+		t.Fatalf("diagnostic = %q", buf.String())
+	}
+	if strings.Contains(buf.String(), "postgres://") || strings.Contains(buf.String(), "password=") {
+		t.Fatalf("diagnostic exposed connection data: %q", buf.String())
+	}
+	buf.Reset()
+	err := reportOwnedCleanupResult(&buf, fmt.Errorf("DROP DATABASE nlo10d_0123abcd failed"))
+	if err == nil {
+		t.Fatal("failed DROP was reported as success")
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("failed DROP emitted %q", buf.String())
+	}
+	buf.Reset()
+	if err := reportOwnedCleanupResult(nil, nil); err == nil {
+		t.Fatal("missing writer reported success")
+	}
+	if strings.Contains(buf.String(), ownedDatabaseCleanupSuccess) {
+		t.Fatal("diagnostic emitted without a writer")
+	}
+}
+
+func TestCleanupDiagnosticIsNotOnStdoutProtocol(t *testing.T) {
+	body, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "reportOwnedCleanupResult(os.Stderr, nil)") {
+		t.Fatal("cleanup success is not written to stderr")
+	}
+	if strings.Contains(text, "fmt.Println(ownedDatabaseCleanupSuccess)") || strings.Contains(text, `fmt.Printf("%s\n", ownedDatabaseCleanupSuccess)`) {
+		t.Fatal("cleanup diagnostic uses the harness stdout protocol")
 	}
 }
 

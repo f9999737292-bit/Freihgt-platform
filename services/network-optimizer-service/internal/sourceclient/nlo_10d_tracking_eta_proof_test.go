@@ -273,7 +273,14 @@ func startTrackingHarness(t *testing.T) trackingHarness {
 		stop()
 		if waitErr != nil {
 			t.Errorf("tracking harness exit: %v", waitErr)
+			return
 		}
+		line, ok := ownedCleanupSuccessDiagnostic(stderr.String())
+		if !ok {
+			t.Error("missing OWNED_DATABASE_CLEANUP=SUCCESS after owned database cleanup")
+			return
+		}
+		t.Log(line)
 	})
 	reader := bufio.NewReader(stdout)
 	type lineResult struct {
