@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -32,6 +30,7 @@ import (
 	"github.com/freight-platform/network-optimizer-service/internal/routeplan"
 	"github.com/freight-platform/network-optimizer-service/internal/routing"
 	"github.com/freight-platform/network-optimizer-service/internal/service"
+	"github.com/freight-platform/network-optimizer-service/internal/testpg"
 	"github.com/freight-platform/shared-go/lowcode"
 )
 
@@ -660,25 +659,7 @@ func insertRevenueCandidate(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 
 func startPostgres(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(uint32(port)).RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("bno_test").Username("freight").Password("freight").Version(embeddedpostgres.V16))
-	if err := pg.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	pool, err := pgxpool.New(ctx, fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/bno_test?sslmode=disable", port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return testpg.Open(t, ctx)
 }
 
 func applyThrough000097(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
