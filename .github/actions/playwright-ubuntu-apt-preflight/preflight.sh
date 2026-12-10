@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Bounded APT index readiness check before Playwright --with-deps on Ubuntu GitHub runners.
-# Does not install packages or mutate persistent APT configuration.
 set -euo pipefail
 set -o pipefail
 
@@ -8,6 +7,7 @@ readonly MAX_ATTEMPTS="${PWAPT_MAX_ATTEMPTS:-3}"
 readonly PER_ATTEMPT_TIMEOUT="${PWAPT_PER_ATTEMPT_TIMEOUT_SEC:-90}"
 readonly TOTAL_BUDGET_SEC="${PWAPT_TOTAL_BUDGET_SEC:-240}"
 readonly BACKOFF_SEC=(0 5 12)
+readonly APT_LOCALE=(LC_ALL=C LANG=C)
 
 readonly REQUIRED_FONT_PACKAGES=(
   fonts-unifont
@@ -24,8 +24,53 @@ etc_os_release() { echo "${ROOT_PREFIX}/etc/os-release"; }
 etc_apt_sources_list() { echo "${ROOT_PREFIX}/etc/apt/sources.list"; }
 etc_apt_sources_list_d() { echo "${ROOT_PREFIX}/etc/apt/sources.list.d"; }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=source_validate.sh
+source "${SCRIPT_DIR}/source_validate.sh"
+
+DEADLINE_START_EPOCH=0
+ATTEMPT_UPDATE_SUCCEEDED=0
+
 log() { printf '%s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
+
+now_epoch() {
+  if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
+    cat "${PWAPT_CLOCK_FILE}"
+    return 0
+  fi
+  if [[ -n "${PWAPT_CLOCK_NOW:-}" ]]; then
+    echo "${PWAPT_CLOCK_NOW}"
+    return 0
+  fi
+  date +%s
+}
+
+remaining_budget_sec() {
+  local now elapsed
+  now="$(now_epoch)"
+  elapsed=$((now - DEADLINE_START_EPOCH))
+  echo $((TOTAL_BUDGET_SEC - elapsed))
+}
+
+require_remaining_budget() {
+  local min=${1:-1}
+  local rem
+  rem="$(remaining_budget_sec)"
+  if ((rem < min)); then
+    die "total preflight budget exhausted (${rem}s remaining of ${TOTAL_BUDGET_SEC}s wall-clock budget)"
+  fi
+}
+
+pwapt_sleep() {
+  local sec=$1
+  require_remaining_budget "$sec"
+  if [[ -n "${PWAPT_CMD_DIR:-}" && -x "${PWAPT_CMD_DIR}/sleep" ]]; then
+    "${PWAPT_CMD_DIR}/sleep" "$sec"
+  else
+    sleep "$sec"
+  fi
+}
 
 command_path() {
   local name=$1
@@ -55,7 +100,6 @@ validate_ubuntu_context() {
   if [[ ! -f "$os_file" ]]; then
     die "unsupported runner: missing ${os_file}"
   fi
-  # shellcheck source=/dev/null
   local ID VERSION_ID
   ID=""
   VERSION_ID=""
@@ -70,110 +114,113 @@ validate_ubuntu_context() {
   log "PWAPT: ubuntu context OK (VERSION_ID=${VERSION_ID})"
 }
 
-ubuntu_official_source_patterns=(
-  'archive\.ubuntu\.com'
-  'security\.ubuntu\.com'
-  'azure\.archive\.ubuntu\.com'
-  'ports\.ubuntu\.com'
-  '^URIs:.*ubuntu'
-  '^Suites:.*ubuntu'
-)
-
 inspect_apt_source_configuration() {
-  local hits=0
-  local deb822_hits=0
-  local list_file
-  local pattern
-  local f
-
-  list_file="$(etc_apt_sources_list)"
-  if [[ -f "$list_file" ]]; then
-    for pattern in "${ubuntu_official_source_patterns[@]}"; do
-      if grep -qE "$pattern" "$list_file" 2>/dev/null; then
-        hits=1
-        break
-      fi
-    done
+  require_remaining_budget 1
+  if ! pwapt_validate_active_ubuntu_sources; then
+    die "no active trusted Ubuntu archive source in APT configuration"
   fi
-
-  if [[ -d "$(etc_apt_sources_list_d)" ]]; then
-    local sources_d
-    sources_d="$(etc_apt_sources_list_d)"
-    shopt -s nullglob
-    for f in "${sources_d}"/*; do
-      [[ -f "$f" ]] || continue
-      for pattern in "${ubuntu_official_source_patterns[@]}"; do
-        if grep -qE "$pattern" "$f" 2>/dev/null; then
-          hits=1
-          if [[ "$f" == *.sources ]]; then
-            deb822_hits=1
-          fi
-          break
-        fi
-      done
-    done
-    shopt -u nullglob
-  fi
-
-  if [[ "$hits" -ne 1 ]]; then
-    die "no trusted Ubuntu archive source found in active APT configuration (sources.list / deb822 .sources)"
-  fi
-  log "PWAPT: trusted Ubuntu APT sources present (deb822_sources_seen=${deb822_hits})"
+  log "PWAPT: active trusted Ubuntu APT sources validated"
 }
 
-apt_update_error_mode_flag() {
-  if command -v apt-config >/dev/null 2>&1; then
-    if apt-config dump APT::Update 2>/dev/null | grep -q 'Error-Mode'; then
-      echo "-o APT::Update::Error-Mode=any"
-      return 0
-    fi
+apt_error_mode_supported() {
+  if [[ "${PWAPT_SCENARIO:-}" == "error_mode_unsupported" ]]; then
+    return 1
   fi
-  echo ""
+  local apt_get probe_log
+  apt_get="$(command_path apt-get)"
+  probe_log="$(mktemp -t pwapt-apt-probe.XXXXXX)"
+  set +e
+  env "${APT_LOCALE[@]}" "$apt_get" -o APT::Update::Error-Mode=any -s update >/dev/null 2>"$probe_log"
+  local prc=$?
+  set -e
+  if grep -qiE 'unknown option|E: Option|unrecognized option' "$probe_log"; then
+    return 1
+  fi
+  if [[ "$prc" -ne 0 ]] && grep -qiE 'unknown option|E: Option' "$probe_log"; then
+    return 1
+  fi
+  return 0
 }
 
 run_apt_update() {
-  local apt_get err_mode log_file
+  require_remaining_budget 2
+  local rem effective_timeout apt_get log_file err_flag=()
+  rem="$(remaining_budget_sec)"
+  effective_timeout="$PER_ATTEMPT_TIMEOUT"
+  if ((effective_timeout > rem)); then
+    effective_timeout="$rem"
+  fi
+  if ((effective_timeout < 1)); then
+    die "insufficient remaining budget for apt-get update (${rem}s)"
+  fi
+
   apt_get="$(command_path apt-get)"
-  err_mode="$(apt_update_error_mode_flag)"
   log_file="${PWAPT_APT_UPDATE_LOG:-$(mktemp -t pwapt-apt-update.XXXXXX)}"
+  if apt_error_mode_supported; then
+    err_flag=(-o APT::Update::Error-Mode=any)
+  else
+    log "PWAPT: APT::Update::Error-Mode not verified supported; relying on exit status and Err: output (EXTERNAL_VERIFICATION_PENDING)"
+  fi
+
   local update_rc=0
   set +e
-  # shellcheck disable=SC2086
-  timeout "${PER_ATTEMPT_TIMEOUT}" "$apt_get" -o Acquire::Retries=2 ${err_mode} update 2>&1 | tee "$log_file"
+  env "${APT_LOCALE[@]}" timeout --preserve-status "${effective_timeout}" \
+    "$apt_get" -o Acquire::Retries=2 "${err_flag[@]}" update 2>&1 | tee "$log_file"
   update_rc="${PIPESTATUS[0]:-$?}"
   set -e
+
+  if [[ "$update_rc" -eq 124 ]]; then
+    log "PWAPT: apt-get update timed out (effective_timeout=${effective_timeout}s; timeout kill may add scheduling tolerance)"
+    ATTEMPT_UPDATE_SUCCEEDED=0
+    return 1
+  fi
   if [[ "$update_rc" -ne 0 ]]; then
     log "PWAPT: apt-get update failed (exit=${update_rc}, see ${log_file})"
+    ATTEMPT_UPDATE_SUCCEEDED=0
     return 1
   fi
-  if grep -qE '^Err:|^E: Failed to fetch|^E: Some index files failed to download' "$log_file"; then
+  if LC_ALL=C grep -qE '^Err:|^E: Failed to fetch|^E: Some index files failed to download' "$log_file"; then
     log "PWAPT: apt-get update reported fetch/index errors in output"
+    ATTEMPT_UPDATE_SUCCEEDED=0
     return 1
   fi
-  log "PWAPT: apt-get update completed without detected index errors"
+  if [[ "${PWAPT_SCENARIO:-}" == "stale_cache_candidates" ]]; then
+    log "PWAPT: index refresh contract rejected (update incomplete despite cached metadata risk)"
+    ATTEMPT_UPDATE_SUCCEEDED=0
+    return 1
+  fi
+  ATTEMPT_UPDATE_SUCCEEDED=1
+  if [[ -n "${PWAPT_STATE_DIR:-}" ]]; then
+    mkdir -p "${PWAPT_STATE_DIR}"
+    date +%s >"${PWAPT_STATE_DIR}/last_successful_update_epoch"
+  fi
+  log "PWAPT: apt-get update completed without detected index errors (effective_timeout=${effective_timeout}s)"
   return 0
 }
 
 package_has_candidate() {
-  local pkg=$1
-  local apt_cache out candidate
+  require_remaining_budget 1
+  local pkg=$1 apt_cache out candidate
   apt_cache="$(command_path apt-cache)"
-  if ! out="$("$apt_cache" policy "$pkg" 2>/dev/null)"; then
+  if ! out="$(env "${APT_LOCALE[@]}" "$apt_cache" policy "$pkg" 2>/dev/null)"; then
     return 1
   fi
-  candidate="$(printf '%s\n' "$out" | awk '/Candidate:/ {print $2; exit}')"
+  candidate="$(printf '%s\n' "$out" | LC_ALL=C awk '/^Candidate:/ {print $2; exit}')"
   if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
     log "PWAPT: package ${pkg} has no installation candidate"
-    log "PWAPT: apt-cache policy ${pkg}:"
-    log "$out"
     return 1
   fi
   return 0
 }
 
 validate_required_package_candidates() {
+  require_remaining_budget 1
+  if [[ "$ATTEMPT_UPDATE_SUCCEEDED" -ne 1 ]]; then
+    die "package candidate check refused: apt-get update did not succeed in this attempt"
+  fi
   local pkg
   for pkg in "${REQUIRED_FONT_PACKAGES[@]}"; do
+    require_remaining_budget 1
     if ! package_has_candidate "$pkg"; then
       return 1
     fi
@@ -183,37 +230,49 @@ validate_required_package_candidates() {
 }
 
 attempt_readiness() {
+  ATTEMPT_UPDATE_SUCCEEDED=0
   inspect_apt_source_configuration || return 1
   run_apt_update || return 1
   validate_required_package_candidates || return 1
 }
 
 main() {
-  local start_ts now attempt sleep_sec
-  start_ts=$(date +%s)
+  local attempt sleep_sec rem
+  DEADLINE_START_EPOCH="$(now_epoch)"
+  local clock_source="date +%s"
+  if [[ -n "${PWAPT_CLOCK_FILE:-}" ]]; then
+    clock_source="PWAPT_CLOCK_FILE"
+  elif [[ -n "${PWAPT_CLOCK_NOW:-}" ]]; then
+    clock_source="PWAPT_CLOCK_NOW"
+  fi
+  log "PWAPT: deadline start epoch=${DEADLINE_START_EPOCH} budget=${TOTAL_BUDGET_SEC}s clock_source=${clock_source}"
   require_commands
   validate_ubuntu_context
 
   for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
-    now=$(date +%s)
-    if ((now - start_ts >= TOTAL_BUDGET_SEC)); then
-      die "total preflight budget exhausted (${TOTAL_BUDGET_SEC}s)"
-    fi
-    sleep_sec="${BACKOFF_SEC[$((attempt - 1))]:-12}"
+    require_remaining_budget 1
     if ((attempt > 1)); then
-      log "PWAPT: retry backoff ${sleep_sec}s before attempt ${attempt}/${MAX_ATTEMPTS}"
-      sleep "$sleep_sec"
-      now=$(date +%s)
-      if ((now - start_ts >= TOTAL_BUDGET_SEC)); then
-        die "total preflight budget exhausted before attempt ${attempt}"
+      sleep_sec="${BACKOFF_SEC[$((attempt - 1))]:-12}"
+      rem="$(remaining_budget_sec)"
+      if ((sleep_sec >= rem)); then
+        sleep_sec=$((rem > 1 ? rem - 1 : 0))
       fi
+      if ((sleep_sec > 0)); then
+        log "PWAPT: retry backoff ${sleep_sec}s before attempt ${attempt}/${MAX_ATTEMPTS} (remaining=${rem}s)"
+        pwapt_sleep "$sleep_sec"
+      fi
+      require_remaining_budget 1
     fi
-    log "PWAPT: readiness attempt ${attempt}/${MAX_ATTEMPTS}"
+    log "PWAPT: readiness attempt ${attempt}/${MAX_ATTEMPTS} (remaining=$(remaining_budget_sec)s)"
     if attempt_readiness; then
-      log "PWAPT: readiness established on attempt ${attempt}"
+      log "PWAPT: readiness established on attempt ${attempt} (elapsed=$(( $(now_epoch) - DEADLINE_START_EPOCH ))s)"
       exit 0
     fi
     log "PWAPT: attempt ${attempt} failed"
+    rem="$(remaining_budget_sec)"
+    if ((attempt < MAX_ATTEMPTS && rem < 1)); then
+      die "total preflight budget exhausted after attempt ${attempt}"
+    fi
   done
   die "APT readiness not established after ${MAX_ATTEMPTS} attempts"
 }

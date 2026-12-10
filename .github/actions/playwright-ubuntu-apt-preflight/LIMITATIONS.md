@@ -1,5 +1,41 @@
 # Playwright Ubuntu APT preflight — limitations
 
-- A successful preflight does **not** guarantee `playwright install --with-deps` succeeds: Playwright may run another `apt-get` refresh after preflight.
-- Font package candidate checks cover the known failure set from CI48583865874 / CI48609578262; they do not prove every Playwright system dependency is available.
-- Preflight does not install packages and does not pin runner OS images.
+## Runtime proof
+
+- Git Bash **synthetic** simulations (PWAPT-001..024) are **not** Linux GitHub Actions runner proof.
+- **Hosted exact-head pilot CI** on `ubuntu-latest` is required before broad rollout.
+
+## Playwright install coupling
+
+- A successful preflight does **not** guarantee `pnpm exec playwright install --with-deps chromium` succeeds.
+- Playwright may perform a **second** `apt-get` refresh after preflight.
+- APT instability is **not proven eliminated** by preflight or by three successful hosted runs.
+
+## Package checks
+
+- Seven font packages are validated as **installation candidates** after a successful `apt-get update` in the same attempt.
+- This does **not** represent every Playwright system dependency.
+
+## Mirror policy
+
+- Only **active** traditional and deb822 records pointing at supported official Ubuntu archive hostnames are accepted.
+- Supported hostnames include `archive.ubuntu.com`, regional `*.archive.ubuntu.com`, `security.ubuntu.com`, `azure.archive.ubuntu.com`, `ports.ubuntu.com`.
+- Arbitrary hosts or substring spoofing (e.g. `archive.ubuntu.com.invalid.example`) are rejected.
+- Mirrors outside this inventory fail closed with a diagnostic.
+
+## Index freshness
+
+- Readiness requires a successful `apt-get update` in the **same attempt** before package candidate checks.
+- Stale cached candidates without a successful current refresh are **not** accepted.
+- This does **not** cryptographically prove Release/InRelease freshness or disable `Valid-Until` semantics; full freshness proof is **out of scope**.
+
+## Deadlines and subprocesses
+
+- Production defaults: **3** attempts, **90s** per-attempt timeout (capped by remaining budget), **240s** total budget, backoff **5s/12s** (capped by remaining budget).
+- Deadline starts at preflight `main()` entry (epoch clock / fake `PWAPT_CLOCK_NOW` in tests).
+- `timeout --preserve-status` exit **124** is treated as failure; kill scheduling may add small tolerance beyond the nominal cap.
+
+## Reliability debt
+
+- `APT_RELIABILITY_DEBT` remains **OPEN** until sustained hosted evidence and optional rollout stages complete.
+- Three naturally occurring successful hosted executions are desired before broad rollout; do not manufacture runs via no-op commits or manual reruns.

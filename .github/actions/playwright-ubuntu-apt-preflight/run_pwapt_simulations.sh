@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic PWAPT-001..012 simulations using mocked apt commands and fixture roots.
+# Synthetic PWAPT-001..024 (mocked apt, fixtures, fake clock).
 set -euo pipefail
 
 ACTION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,10 +13,10 @@ export PWAPT_MAX_ATTEMPTS=3
 export PWAPT_PER_ATTEMPT_TIMEOUT_SEC=30
 export PWAPT_TOTAL_BUDGET_SEC=120
 export PWAPT_CMD_DIR="${MOCK_BIN}"
-export PATH="${MOCK_BIN}:${PATH}"
 
 pass=0
 fail=0
+not_run=0
 
 run_case() {
   local id=$1
@@ -26,15 +26,24 @@ run_case() {
   export PWAPT_TEST_ROOT="${FIXTURES}/${fixture}"
   export PWAPT_SCENARIO="${scenario}"
   export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-${id}"
+  export PWAPT_CMD_DIR="${MOCK_BIN}"
+  export PATH="${MOCK_BIN}:/usr/bin:/bin:/mingw64/bin"
   rm -rf "${PWAPT_STATE_DIR}"
   mkdir -p "${PWAPT_STATE_DIR}"
+  if [[ -n "${5:-}" ]]; then
+    export PWAPT_CLOCK_FILE="${PWAPT_STATE_DIR}/clock"
+    echo "${5}" >"${PWAPT_CLOCK_FILE}"
+  else
+    unset PWAPT_CLOCK_FILE
+    unset PWAPT_CLOCK_NOW
+  fi
   set +e
   bash "$PREFLIGHT" >/tmp/pwapt-"${id}".out 2>/tmp/pwapt-"${id}".err
   local rc=$?
   set -e
   if [[ "$rc" -ne "$expect_rc" ]]; then
     echo "PWAPT-${id}: FAIL expected_exit=${expect_rc} actual_exit=${rc}"
-    tail -n 20 /tmp/pwapt-"${id}".err || true
+    tail -n 25 /tmp/pwapt-"${id}".err || true
     fail=$((fail + 1))
     return 1
   fi
@@ -43,42 +52,109 @@ run_case() {
 }
 
 mkdir -p "${MOCK_BIN}"
-mkdir -p "${FIXTURES}/healthy/etc/apt/sources.list.d"
-mkdir -p "${FIXTURES}/alternate-mirror/etc/apt/sources.list.d"
-mkdir -p "${FIXTURES}/microsoft-only/etc/apt/sources.list.d"
-mkdir -p "${FIXTURES}/invalid-os/etc/apt"
-mkdir -p "${FIXTURES}/no-ubuntu-source/etc/apt/sources.list.d"
-
-# Fixtures
-cat >"${FIXTURES}/healthy/etc/os-release" <<'EOF'
+setup_fixtures() {
+  mkdir -p "${FIXTURES}/healthy/etc/apt/sources.list.d"
+  cat >"${FIXTURES}/healthy/etc/os-release" <<'EOF'
 ID=ubuntu
 VERSION_ID=26.04
 EOF
-cat >"${FIXTURES}/healthy/etc/apt/sources.list" <<'EOF'
+  cat >"${FIXTURES}/healthy/etc/apt/sources.list" <<'EOF'
 deb http://archive.ubuntu.com/ubuntu/ resolute main universe
 EOF
 
-cp -r "${FIXTURES}/healthy/." "${FIXTURES}/alternate-mirror/"
-cat >"${FIXTURES}/alternate-mirror/etc/apt/sources.list" <<'EOF'
+  mkdir -p "${FIXTURES}/alternate-mirror/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/alternate-mirror/etc/os-release"
+  cat >"${FIXTURES}/alternate-mirror/etc/apt/sources.list" <<'EOF'
 deb http://fr.archive.ubuntu.com/ubuntu/ resolute main universe
 EOF
 
-cp -r "${FIXTURES}/healthy/." "${FIXTURES}/microsoft-only/"
-cat >"${FIXTURES}/microsoft-only/etc/apt/sources.list" <<'EOF'
-deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main
-EOF
-
-cat >"${FIXTURES}/invalid-os/etc/os-release" <<'EOF'
+  mkdir -p "${FIXTURES}/invalid-os/etc/apt"
+  cat >"${FIXTURES}/invalid-os/etc/os-release" <<'EOF'
 ID=debian
 VERSION_ID=12
 EOF
-cat >"${FIXTURES}/no-ubuntu-source/etc/os-release" <<'EOF'
-ID=ubuntu
-VERSION_ID=26.04
+
+  mkdir -p "${FIXTURES}/commented-only/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/commented-only/etc/os-release"
+  cat >"${FIXTURES}/commented-only/etc/apt/sources.list" <<'EOF'
+# deb http://archive.ubuntu.com/ubuntu/ resolute main universe
 EOF
-cat >"${FIXTURES}/no-ubuntu-source/etc/apt/sources.list" <<'EOF'
+
+  mkdir -p "${FIXTURES}/deb822-disabled/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/deb822-disabled/etc/os-release"
+  : >"${FIXTURES}/deb822-disabled/etc/apt/sources.list"
+  cat >"${FIXTURES}/deb822-disabled/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: resolute
+Components: main universe
+Enabled: no
+EOF
+
+  mkdir -p "${FIXTURES}/deb822-mixed/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/deb822-mixed/etc/os-release"
+  : >"${FIXTURES}/deb822-mixed/etc/apt/sources.list"
+  cat >"${FIXTURES}/deb822-mixed/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: resolute
+Components: main
+Enabled: no
+
+Types: deb
+URIs: http://azure.archive.ubuntu.com/ubuntu
+Suites: resolute
+Components: main universe
+EOF
+
+  mkdir -p "${FIXTURES}/spoof-host/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/spoof-host/etc/os-release"
+  cat >"${FIXTURES}/spoof-host/etc/apt/sources.list" <<'EOF'
+deb http://archive.ubuntu.com.invalid.example/ubuntu/ resolute main
+EOF
+
+  mkdir -p "${FIXTURES}/no-ubuntu-source/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/no-ubuntu-source/etc/os-release"
+  cat >"${FIXTURES}/no-ubuntu-source/etc/apt/sources.list" <<'EOF'
 deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main
 EOF
+}
+setup_fixtures
+
+cat >"${MOCK_BIN}/sleep" <<'MOCK'
+#!/usr/bin/env bash
+sec=${1:-0}
+if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
+  cur="$(cat "${PWAPT_CLOCK_FILE}")"
+  echo $((cur + sec)) >"${PWAPT_CLOCK_FILE}"
+fi
+MOCK
+
+cat >"${MOCK_BIN}/timeout" <<'MOCK'
+#!/usr/bin/env bash
+duration=""
+preserve=0
+args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --preserve-status) preserve=1; shift ;;
+    [0-9]*) duration="$1"; shift ;;
+    *) break ;;
+  esac
+done
+cmd=("$@")
+if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" && -n "$duration" ]]; then
+  cur="$(cat "${PWAPT_CLOCK_FILE}")"
+  echo $((cur + duration)) >"${PWAPT_CLOCK_FILE}"
+fi
+case "${PWAPT_SCENARIO:-}" in
+  timeout_kill_grace)
+    echo "PWAPT: simulated timeout kill grace" >&2
+    exit 124
+    ;;
+esac
+"${cmd[@]}"
+MOCK
 
 cat >"${MOCK_BIN}/apt-get" <<'MOCK'
 #!/usr/bin/env bash
@@ -91,8 +167,16 @@ if [[ -f "${state_dir}/apt_get_count" ]]; then
 fi
 count=$((count + 1))
 echo "$count" > "${state_dir}/apt_get_count"
+if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
+  case "${PWAPT_SCENARIO:-}" in
+    slow_update_85|timing_prod_slow)
+      cur="$(cat "${PWAPT_CLOCK_FILE}")"
+      echo $((cur + 85)) >"${PWAPT_CLOCK_FILE}"
+      ;;
+  esac
+fi
 case "${PWAPT_SCENARIO:-}" in
-  apt_update_fail)
+  apt_update_fail|stale_cache_candidates)
     echo "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/resolute/InRelease" >&2
     exit 100
     ;;
@@ -109,15 +193,33 @@ case "${PWAPT_SCENARIO:-}" in
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
     ;;
-  missing_command)
-    exit 127
+  microsoft_only_index)
+    echo "Get:1 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease"
+    exit 0
     ;;
-  malformed_policy)
+  error_mode_unsupported)
+    if [[ "${1:-}" == "-s" ]]; then
+      echo "E: Option APT::Update::Error-Mode: unknown option" >&2
+      exit 100
+    fi
+    echo "Err:1 http://archive.ubuntu.com/ubuntu resolute InRelease" >&2
+    echo "E: Some index files failed to download" >&2
+    exit 0
+    ;;
+  package_check_budget)
+    if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
+      cur="$(cat "${PWAPT_CLOCK_FILE}")"
+      echo $((cur + 10)) >"${PWAPT_CLOCK_FILE}"
+    fi
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
     ;;
-  microsoft_only_index)
-    echo "Get:1 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease"
+  timing_prod_slow|slow_update_85)
+    echo "E: Failed to fetch (timing_prod_slow)" >&2
+    exit 100
+    ;;
+  healthy|missing_candidates)
+    echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
     ;;
   *)
@@ -130,15 +232,18 @@ MOCK
 cat >"${MOCK_BIN}/apt-cache" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" && "${PWAPT_SCENARIO:-}" == "package_check_budget" ]]; then
+  cur="$(cat "${PWAPT_CLOCK_FILE}")"
+  echo $((cur + 2)) >"${PWAPT_CLOCK_FILE}"
+fi
 state_dir="${PWAPT_STATE_DIR:-/tmp/pwapt-state-default}"
 count=0
 if [[ -f "${state_dir}/apt_get_count" ]]; then
   count="$(cat "${state_dir}/apt_get_count")"
 fi
-pkg="${2:-}"
 case "${PWAPT_SCENARIO:-}" in
-  missing_candidates|  microsoft_only_index|missing_candidates|apt_update_err_lines)
-    echo "  Candidate: (none)"
+  missing_candidates|microsoft_only_index|apt_update_err_lines)
+    echo "Candidate: (none)"
     exit 0
     ;;
   malformed_policy)
@@ -147,14 +252,14 @@ case "${PWAPT_SCENARIO:-}" in
     ;;
   transient_then_ok)
     if [[ "$count" -lt 2 ]]; then
-      echo "  Candidate: (none)"
+      echo "Candidate: (none)"
       exit 0
     fi
-    echo "  Candidate: 1:16.0.04-1build1"
+    echo "Candidate: 1:16.0.04-1build1"
     exit 0
     ;;
   *)
-    echo "  Candidate: 1:16.0.04-1build1"
+    echo "Candidate: 1:16.0.04-1build1"
     exit 0
     ;;
 esac
@@ -162,17 +267,18 @@ MOCK
 
 cat >"${MOCK_BIN}/apt-config" <<'MOCK'
 #!/usr/bin/env bash
+if [[ "${PWAPT_SCENARIO:-}" == "error_mode_unsupported" ]]; then
+  echo 'APT::Update "";'
+  exit 0
+fi
 echo 'APT::Update::Error-Mode "any";'
 MOCK
 
-chmod +x "${MOCK_BIN}/apt-get" "${MOCK_BIN}/apt-cache" "${MOCK_BIN}/apt-config"
+chmod +x "${MOCK_BIN}/"*
 
-# Link other commands from system paths (avoid resolving through MOCK_BIN itself).
-for cmd in grep awk sed timeout; do
+for cmd in grep awk sed; do
   sys_path="$(PATH="/usr/bin:/bin:/mingw64/bin" command -v "$cmd" 2>/dev/null || true)"
-  if [[ -n "$sys_path" && "$sys_path" != "${MOCK_BIN}/${cmd}" ]]; then
-    ln -sf "$sys_path" "${MOCK_BIN}/${cmd}"
-  fi
+  [[ -n "$sys_path" ]] && ln -sf "$sys_path" "${MOCK_BIN}/${cmd}"
 done
 
 run_case "001" 0 "healthy" "healthy"
@@ -185,75 +291,83 @@ run_case "007" 1 "missing_candidates" "healthy"
 run_case "008" 1 "healthy" "invalid-os"
 run_case "009" 1 "malformed_policy" "healthy"
 
-export PWAPT_CMD_DIR="${MOCK_BIN}"
 export PWAPT_TEST_ROOT="${FIXTURES}/healthy"
 export PWAPT_SCENARIO="apt_update_fail"
 export PWAPT_MAX_ATTEMPTS=5
 export PWAPT_TOTAL_BUDGET_SEC=1
 export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-010"
-rm -rf "${PWAPT_STATE_DIR}"
-mkdir -p "${PWAPT_STATE_DIR}"
+rm -rf "${PWAPT_STATE_DIR}"; mkdir -p "${PWAPT_STATE_DIR}"
+export PWAPT_CLOCK_FILE="${PWAPT_STATE_DIR}/clock"
+echo 1000 >"${PWAPT_CLOCK_FILE}"
 set +e
 bash "$PREFLIGHT" >/tmp/pwapt-010.out 2>/tmp/pwapt-010.err
 rc=$?
 set -e
-if [[ "$rc" -eq 1 ]]; then
-  echo "PWAPT-010: PASS exit=${rc}"
-  pass=$((pass + 1))
-else
-  echo "PWAPT-010: FAIL expected_exit=1 actual_exit=${rc}"
-  fail=$((fail + 1))
-fi
+[[ "$rc" -eq 1 ]] && { echo "PWAPT-010: PASS exit=${rc}"; pass=$((pass + 1)); } || { echo "PWAPT-010: FAIL rc=${rc}"; fail=$((fail + 1)); }
 export PWAPT_MAX_ATTEMPTS=3
 export PWAPT_TOTAL_BUDGET_SEC=120
+unset PWAPT_CLOCK_NOW
 
-export PWAPT_CMD_DIR="${MOCK_BIN}/missing"
 mkdir -p "${MOCK_BIN}/missing"
 cat >"${MOCK_BIN}/missing/apt-get" <<'MOCK'
 #!/usr/bin/env bash
 exit 127
 MOCK
 chmod +x "${MOCK_BIN}/missing/apt-get"
-ln -sf "$(command -v grep)" "${MOCK_BIN}/missing/grep"
-ln -sf "$(command -v awk)" "${MOCK_BIN}/missing/awk"
-ln -sf "$(command -v sed)" "${MOCK_BIN}/missing/sed"
+for cmd in grep awk sed sleep timeout; do
+  sys_path="$(PATH="/usr/bin:/bin:/mingw64/bin" command -v "$cmd" 2>/dev/null || true)"
+  [[ -n "$sys_path" ]] && ln -sf "$sys_path" "${MOCK_BIN}/missing/${cmd}"
+done
 export PWAPT_CMD_DIR="${MOCK_BIN}/missing"
 export PWAPT_TEST_ROOT="${FIXTURES}/healthy"
 export PWAPT_SCENARIO="healthy"
 export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-011"
-rm -rf "${PWAPT_STATE_DIR}"
-mkdir -p "${PWAPT_STATE_DIR}"
+rm -rf "${PWAPT_STATE_DIR}"; mkdir -p "${PWAPT_STATE_DIR}"
 set +e
 bash "$PREFLIGHT" >/tmp/pwapt-011.out 2>/tmp/pwapt-011.err
 rc=$?
 set -e
-if [[ "$rc" -eq 1 ]]; then
-  echo "PWAPT-011: PASS exit=${rc}"
-  pass=$((pass + 1))
-else
-  echo "PWAPT-011: FAIL expected_exit=1 actual_exit=${rc}"
-  fail=$((fail + 1))
-fi
+[[ "$rc" -eq 1 ]] && { echo "PWAPT-011: PASS exit=${rc}"; pass=$((pass + 1)); } || { echo "PWAPT-011: FAIL rc=${rc}"; fail=$((fail + 1)); tail -n 15 /tmp/pwapt-011.err; }
 
 export PWAPT_CMD_DIR="${MOCK_BIN}"
-export PWAPT_TEST_ROOT="${FIXTURES}/healthy"
-export PWAPT_SCENARIO="apt_update_err_lines"
-export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-012"
-rm -rf "${PWAPT_STATE_DIR}"
-mkdir -p "${PWAPT_STATE_DIR}"
-set +e
-bash "$PREFLIGHT" >/tmp/pwapt-012.out 2>/tmp/pwapt-012.err
-rc=$?
-set -e
-if [[ "$rc" -eq 1 ]]; then
-  echo "PWAPT-012: PASS exit=${rc}"
-  pass=$((pass + 1))
-else
-  echo "PWAPT-012: FAIL expected_exit=1 actual_exit=${rc}"
-  fail=$((fail + 1))
-fi
+run_case "012" 1 "apt_update_err_lines" "healthy"
 
-echo "PWAPT_SUMMARY pass=${pass} fail=${fail}"
+run_case "013" 1 "healthy" "commented-only"
+run_case "014" 1 "healthy" "deb822-disabled"
+run_case "015" 0 "healthy" "deb822-mixed"
+run_case "016" 1 "healthy" "spoof-host"
+run_case "017" 0 "healthy" "alternate-mirror"
+run_case "018" 1 "stale_cache_candidates" "healthy"
+
+export PWAPT_MAX_ATTEMPTS=3
+export PWAPT_PER_ATTEMPT_TIMEOUT_SEC=90
+export PWAPT_TOTAL_BUDGET_SEC=240
+export PWAPT_CLOCK_NOW=2000
+export PWAPT_SCENARIO="timing_prod_slow"
+run_case "019" 1 "timing_prod_slow" "healthy" 2000
+
+export PWAPT_CLOCK_NOW=3000
+export PWAPT_TOTAL_BUDGET_SEC=12
+export PWAPT_SCENARIO="apt_update_fail"
+run_case "020" 1 "apt_update_fail" "healthy" 3000
+export PWAPT_TOTAL_BUDGET_SEC=120
+
+export PWAPT_TOTAL_BUDGET_SEC=15
+export PWAPT_SCENARIO="package_check_budget"
+run_case "021" 1 "package_check_budget" "healthy" 4000
+export PWAPT_TOTAL_BUDGET_SEC=120
+
+export LANG=fr_FR.UTF-8
+export LC_ALL=fr_FR.UTF-8
+run_case "022" 0 "healthy" "healthy"
+unset LANG LC_ALL
+
+run_case "023" 1 "error_mode_unsupported" "healthy"
+
+export PWAPT_SCENARIO="timeout_kill_grace"
+run_case "024" 1 "timeout_kill_grace" "healthy"
+
+echo "PWAPT_SUMMARY pass=${pass} fail=${fail} not_run=${not_run}"
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi
