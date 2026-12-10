@@ -1,4 +1,4 @@
-# Transaction and replay contract (R3)
+# Transaction and replay contract (R3.1)
 
 ## Principles
 
@@ -7,10 +7,10 @@
 3. **SERVICE_LOGIN_ALONE_PROVES_ACTOR_AUTHORITY=NO**
 4. Pre-transaction grant check alone is **not** authority
 5. **POST_LOCK_AUTHORIZATION_REQUIRED=YES**
-6. Lock graph: `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`  
+6. Lock graph: `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`
    `GLOBAL_LOCK_ORDER_ACCEPTED=NO`
 7. Marker before action lock; bidirectional SAVEPOINT tuple — `DWL_SHARED_GRANT_ADDENDUM_DRAFT.md`
-8. Billing include-in-register follows **Alternative A** (register natural key before execution locks)
+8. Billing include-in-register follows **Alternative A** unified order (G-SDA-LOW-003): natural key → unique-wait → register FOR UPDATE → company + lifecycle → item locks → execution segment → grant → mutation
 9. Whole-txn deadlock retry `SQLSTATE 40P01` where specified — **not** deadlock-prevention proof
 10. Race-free check-to-effect **not claimed** without runtime evidence
 
@@ -32,12 +32,12 @@
 
 ### Future runtime tests (PROPOSED_NOT_RUN)
 
-- Grant expires during domain lock wait  
-- Grant expires during grant lock wait  
-- Concurrent grant revocation  
-- Concurrent evidence revocation  
-- Long-running transaction  
-- Deadlock retry after grant expiry  
+- Grant expires during domain lock wait
+- Grant expires during grant lock wait
+- Concurrent grant revocation
+- Concurrent evidence revocation
+- Long-running transaction
+- Deadlock retry after grant expiry
 
 **Race absence not asserted** without those proofs.
 
@@ -66,10 +66,10 @@ See DWL addendum. Spend ↔ decision ↔ marker ↔ command record must not leav
 
 ## Four independent idempotency mechanisms (preserved)
 
-1. Billing settlement  
-2. Shipment execution command  
-3. Document grant spend  
-4. Future scoped grant consumption  
+1. Billing settlement
+2. Shipment execution command
+3. Document grant spend
+4. Future scoped grant consumption
 
 ## Document external effects (preserved)
 

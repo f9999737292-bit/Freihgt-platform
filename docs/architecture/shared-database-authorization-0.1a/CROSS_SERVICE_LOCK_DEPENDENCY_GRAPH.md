@@ -1,7 +1,7 @@
 # Cross-service lock dependency graph (design R3)
 
-`GLOBAL_LOCK_ORDER_ACCEPTED=NO`  
-Addresses C-SDA-MED-001, G-SDA-MED-004, **C-SDA-MED-005 (Alternative A)**, **G-SDA-MED-006**, evidence/grant revocation, cleanup.  
+`GLOBAL_LOCK_ORDER_ACCEPTED=NO`
+Addresses C-SDA-MED-001, G-SDA-MED-004, **C-SDA-MED-005 (Alternative A)**, **G-SDA-MED-006**, evidence/grant revocation, cleanup.
 Source contract lineage: main `GLOBAL_TRANSACTION_LOCK_ORDER.md` (PR432) + Controller R3 Alternative A. Not runtime-proven.
 
 ## Distinctions
@@ -36,7 +36,7 @@ Marker INSERT (owner-only; before action lock — C-DWL-031)
 
 ## Billing — known-register sequence (preserved)
 
-Candidate Billing sequence when register id is already known (close / add-item / known include).  
+Candidate Billing sequence when register id is already known (close / add-item / known include).
 **Not** declared globally accepted.
 
 ```
@@ -63,48 +63,64 @@ No register. Starts at authority segment. Must never lock a register.
 
 ## Include-in-register — Controller Alternative A (C-SDA-MED-005 + G-SDA-MED-006)
 
-**Canonical register natural key:** `(tenant_id, register_number)`  
-Source: `infrastructure/migrations/000006_create_billing_tables.up.sql` → `uq_billing_register_number`.  
+**Canonical register natural key:** `(tenant_id, register_number)`
+Source: `infrastructure/migrations/000006_create_billing_tables.up.sql` → `uq_billing_register_number`.
 **No** schema change, **no** reservation table, **no** advisory lock namespace in this architecture task.
 
 ### Authority-first NEW_REGISTER_PATH — REMOVED
 
 Do **not** take execution (authority segment) locks before resolving/inserting the register by natural key. That former path is superseded by Alternative A.
 
-### Alternative A — required sequence
+### Alternative A — unified required sequence (G-SDA-LOW-003)
 
-1. `BEGIN` transaction.  
-2. Resolve register by `tenant_id` + `register_number` **before** any execution locks.  
-3. **Existing register:** acquire register `FOR UPDATE`.  
-4. **Missing register:** resolve or `INSERT` the register **before** execution locks.  
-5. Any unique-index conflict wait on `(tenant_id, register_number)` **must occur before** execution locks.  
-6. Continue through the **known-register** lock order (items → authority segment → …).  
-7. **Revalidate company bindings and register lifecycle** (see company-match below).  
-8. Acquire required item and domain locks in the approved candidate order.  
-9. Perform fresh decision read after required locks.  
-10. Validate and consume scoped grant.  
-11. Apply protected financial mutation.  
-12. `COMMIT`.
+`BEGIN` is implied. **Single order** (supersedes prior ambiguous steps 6–8):
+
+1. Resolve or create register by canonical natural key `(tenant_id, register_number)` — **before** any execution locks.
+2. Resolve unique-index conflict on that key **before** execution locks (any wait must complete here).
+3. Acquire register `FOR UPDATE`.
+4. Revalidate register **tenant** and **company** ownership (see below).
+5. Revalidate applicable **register lifecycle** predicates (see below).
+6. Acquire required register **item** locks (`FOR UPDATE`, deterministic id order).
+7. Continue **execution authority segment** (execution → revision → action) + fresh decision read + documents/intents/evidence as the known-register path requires.
+8. Validate and consume scoped grant (post-lock; `clock_timestamp()`).
+9. Apply protected financial mutation.
+10. `COMMIT`.
+
+**Ordering rule:** company + lifecycle validation (steps 4–5) occur **before** register item locks (6) and execution locks (7).
+Do not interleave item/execution locks before those validations.
 
 ### Company-match deny (G-SDA-MED-006)
 
 Register number equality does **not** prove company equality.
 
-After acquiring the register row lock, verify against **server-loaded, tenant-bound settlement party evidence**:
+After step 3 (register row lock), verify against **server-loaded, tenant-bound settlement party evidence**:
 
 | Check | Rule |
 | --- | --- |
+| `tenant_id` | Must match validated settlement tenant |
 | `customer_company_id` | Must match validated settlement customer |
 | `contractor_company_id` | Must match validated settlement contractor |
-| On mismatch | **Deny**; no financial item insertion; no unauthorized financial mutation; no grant consumption residue; **no** company reassignment of the existing register |
+| On mismatch | **Deny**; no item insertion; no financial mutation; no grant consumption residue; **no** company reassignment |
 | Caller-provided register number | **Not** authority |
 
 Unique key `(tenant_id, register_number)` is **not** changed in this task.
 
+### Register lifecycle predicates (repository-exact; include-item path)
+
+Source statuses (CHECK + domain):
+`DRAFT`, `CALCULATED`, `UNDER_REVIEW`, `APPROVED`, `CLOSING_DOCUMENTS_CREATED`, `SENT_TO_EDO`, `SIGNED_BY_COUNTERPARTY`, `PAID`, `CLOSED`, `CANCELLED`
+(`infrastructure/migrations/000006_create_billing_tables.up.sql` `chk_billing_register_status`; `services/billing-register-service/internal/domain/billing_register.go`).
+
+**Applicable predicate for adding/including an item** (existing domain):
+`ValidateAddItemRegisterStatus` — status must be **`DRAFT` or `CALCULATED`** only.
+Do **not** invent unsupported lifecycle states. Other operations keep their existing domain validators (approve/close/paid/etc.) and are out of this include-item sequence unless that op’s own path applies.
+
+On lifecycle denial: same deny effects as company mismatch (no item / no mutation / no spend residue / no reassignment).
+
 ### Authority denial after INSERT
 
-If a new register was `INSERT`ed in this transaction and later authority validation denies: **`ROLLBACK` the entire transaction**.  
-**No** committed orphan register.  
+If a new register was `INSERT`ed in this transaction and company, lifecycle, or later authority validation denies: **`ROLLBACK` the entire transaction**.
+**No** committed orphan register.
 Do **not** rely on rollback-and-retry **after** an already unsafe conflict wait (execution held) as the primary safety mechanism.
 
 ### Unique conflict / ON CONFLICT
@@ -117,9 +133,9 @@ Do **not** rely on rollback-and-retry **after** an already unsafe conflict wait 
 | Whole-transaction retry on `SQLSTATE 40P01` | **Required** where deadlock occurs; **not** proof of deadlock prevention |
 | Safe probe without lock | Not required under Alternative A primary path |
 
-`REGISTER_CONFLICT_DETECTION_SAFETY`: design remediated by Alternative A (pending C/G review). Runtime unproven.
+`REGISTER_CONFLICT_DETECTION_SAFETY`: Alternative A + unified step order (G-SDA-LOW-003). Runtime unproven (`PG-R3-01..06` PROPOSED_NOT_RUN).
 
-`INCLUDE_IN_REGISTER_VS_CLOSE_CYCLE_STATUS`: `DESIGN_REMEDIATED_PENDING_REVIEW` — not proven.
+`INCLUDE_IN_REGISTER_VS_CLOSE_CYCLE_STATUS`: C/G R3 accepted with gates; documentation finalized R3.1; runtime unproven.
 
 ---
 
@@ -178,7 +194,7 @@ Additional: INCLUDE_IN_REGISTER_VS_CLOSE (Alternative A); CLEANUP_VS_ACTIVE_OPER
 
 ## Remaining blockers
 
-1. Global order not accepted — pending C/G/J (`GLOBAL_LOCK_ORDER_ACCEPTED=NO`)  
-2. Cleanup not accepted for activation  
-3. Runtime proofs for I1–I5 / Alternative A / company-match / PG-R3-01..06 not executed  
-4. Deadlock retry ≠ deadlock prevention proof  
+1. Global order not accepted — pending C/G/J (`GLOBAL_LOCK_ORDER_ACCEPTED=NO`)
+2. Cleanup not accepted for activation
+3. Runtime proofs for I1–I5 / Alternative A / company-match / PG-R3-01..06 not executed
+4. Deadlock retry ≠ deadlock prevention proof

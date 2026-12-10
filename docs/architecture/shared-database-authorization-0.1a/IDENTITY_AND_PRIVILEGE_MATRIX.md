@@ -1,10 +1,17 @@
 # Dedicated identity and privilege matrix (R3)
 
-**DOCS ONLY.** No roles or credentials created. No `CREATE ROLE` / `GRANT` / `REVOKE` executed.  
+**DOCS ONLY.** No roles or credentials created. No `CREATE ROLE` / `GRANT` / `REVOKE` executed.
 `IMPLEMENTATION_AUTHORIZED=NO`. Remediation: C-SDA-LOW-001, G-SDA-MED-003, **C-SDA-MED-006**.
 
-Repository-supported Postgres family for this contract: **PostgreSQL 16** (stand/platform images).  
-Authoritative rule (PostgreSQL SELECT / privileges docs): locking clauses require **SELECT** on used columns **and UPDATE privilege on at least one appropriate column** of each table locked with `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE`.
+Repository-supported Postgres family for this contract: **PostgreSQL 16** (stand/platform images).
+
+**Official source (Controller external verification PASS, 2026-12-10):**
+https://www.postgresql.org/docs/16/sql-select.html — section **Description**:
+You must have `SELECT` privilege on each column used in a `SELECT` command. The use of `FOR NO KEY UPDATE`, `FOR UPDATE`, `FOR SHARE` or `FOR KEY SHARE` requires `UPDATE` privilege as well (for at least one column of each table so selected).
+
+**C-SDA-MED-006 design requirement:** **CONFIRMED** by that official text.
+**Actual privilege implementation:** **UNVERIFIED** (no GRANT/REVOKE in this stage; AUTH-043..048 remain NOT_RUN).
+Minimum column UPDATE for locks does **not** claim to prevent every possible unintended write by a SECURITY DEFINER function owner — owner SQL remains an implementation gate. Future privilege matrix must account for **inherited privileges and role membership**.
 
 ## Identity summary
 
@@ -54,16 +61,16 @@ Authoritative rule (PostgreSQL SELECT / privileges docs): locking clauses requir
 
 ## Shipment runtime LOGIN — forbidden (explicit)
 
-- Direct **INSERT** on protected decision table  
-- Direct **UPDATE** on protected decision table  
-- Direct **DELETE** on protected decision table  
-- Unauthorized **TRUNCATE**  
-- Unauthorized ownership changes  
-- Unauthorized **SET ROLE** (issuer / owners / freight)  
-- Grant mint or expansion  
-- Shared freight fallback  
-- SUPERUSER / BYPASSRLS / CREATE  
-- Direct `SELECT … FOR UPDATE` (etc.) on Decision Writer protected tables  
+- Direct **INSERT** on protected decision table
+- Direct **UPDATE** on protected decision table
+- Direct **DELETE** on protected decision table
+- Unauthorized **TRUNCATE**
+- Unauthorized ownership changes
+- Unauthorized **SET ROLE** (issuer / owners / freight)
+- Grant mint or expansion
+- Shared freight fallback
+- SUPERUSER / BYPASSRLS / CREATE
+- Direct `SELECT … FOR UPDATE` (etc.) on Decision Writer protected tables
 
 Allowed (minimum intent): `CONNECT`; `EXECUTE` on the single Decision Writer entrypoint when authorized; least-privilege reads on shipment-owned tables **only as justified** by non-writer paths — **not** via decision-table DML.
 

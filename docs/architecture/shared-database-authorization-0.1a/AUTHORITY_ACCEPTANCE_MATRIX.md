@@ -2,7 +2,7 @@
 
 All scenarios are **acceptance specifications only**. Not executed. `ACCEPTANCE_MATRIX_TESTS_EXECUTED=NO`. Disposable environment only if separately coordinated (Agent H owns local Docker).
 
-**ACCEPTANCE_MATRIX_TOTAL=48** unique scenarios (AUTH-001..035; AUTH-036..042 R2; AUTH-043..048 R3).  
+**ACCEPTANCE_MATRIX_TOTAL=48** unique scenarios (AUTH-001..035; AUTH-036..042 R2; AUTH-043..048 R3).
 AUTH-001..035 unchanged (specs only). AUTH-036..048 and PG-R3-01..06 are **PROPOSED_NOT_RUN**. No PASS marks. AUTH-029/040 remain NOT_RUN.
 
 | ID | Scenario | Expected |
@@ -44,7 +44,7 @@ AUTH-001..035 unchanged (specs only). AUTH-036..048 and PG-R3-01..06 are **PROPO
 | AUTH-035 | Unknown transaction outcome does not permit duplicate financial effect | Idempotent safe; no double effect |
 | AUTH-036 | Grant expires during domain lock wait | Deny at post-lock `clock_timestamp()` check |
 | AUTH-037 | Grant expires during grant lock wait | Deny |
-| AUTH-038 | Alternative A include-in-register: resolve/unique-wait before execution; company-match; authority deny rolls back new register; known-register order continues; no ON CONFLICT DO NOTHING as wait elimination; 40P01 whole-txn retry is recovery only | Deny unsafe paths; no orphan register; no item on company mismatch |
+| AUTH-038 | Alternative A unified order: natural-key resolve/create → unique-wait before execution → register FOR UPDATE → tenant/company match → lifecycle (DRAFT\|CALCULATED for add-item) → item locks → authority segment → grant validate/consume → mutation → commit; deny rolls back new register; no ON CONFLICT DO NOTHING as wait elimination; 40P01 whole-txn retry is recovery only | Deny unsafe paths; no orphan register; no item on company/lifecycle mismatch |
 | AUTH-039 | Evidence lock before grant on combined revocation | No grant→evidence inversion |
 | AUTH-040 | SAVEPOINT cannot leave spent grant without decision (and reverse) | Bidirectional residue forbidden |
 | AUTH-041 | Marker inserted before action lock; second same-txn writer denied | C-DWL-031 class |
@@ -69,8 +69,8 @@ No database execution. No containers. Deterministic session barriers required at
 | PG-R3-05 | Authority failure after new register INSERT | INSERT register then deny | After INSERT before commit | Full ROLLBACK | Zero register row for that attempt |
 | PG-R3-06 | `ON CONFLICT DO NOTHING` can still wait after execution acquisition | Exec lock then ON CONFLICT insert | T2 holds conflicting register/xact | Wait observed after exec held — proves ON CONFLICT ≠ wait elimination | Bounded timeout; rollback; cleanup |
 
-**Timeouts:** bounded statement/lock timeouts per harness (design: fail closed, no hang).  
-**Cleanup:** ROLLBACK all sessions; delete synthetic tenant fixtures only in disposable DB.  
+**Timeouts:** bounded statement/lock timeouts per harness (design: fail closed, no hang).
+**Cleanup:** ROLLBACK all sessions; delete synthetic tenant fixtures only in disposable DB.
 All six remain **PROPOSED_NOT_RUN**.
 
 ## Coverage mapping (design)

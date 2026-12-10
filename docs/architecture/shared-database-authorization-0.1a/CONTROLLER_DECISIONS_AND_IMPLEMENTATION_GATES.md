@@ -1,10 +1,10 @@
 # Controller decisions and implementation gates
 
-STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-CONTEXT-0.1A-CONTROLLER-ALIGNMENT-PUBLICATION`  
-AGENT=A  
-BASE_SHA=`5b157876ca0df226d45b078c2774af890c5d1261`  
-PREVIOUS_LOCAL_HEAD=`86f497672d0c34fdd01b24b5ce47f1337673b133`  
-DISCOVERY_ACCEPTED=YES  
+STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-CONTEXT-0.1A-CONTROLLER-ALIGNMENT-PUBLICATION`
+AGENT=A
+BASE_SHA=`5b157876ca0df226d45b078c2774af890c5d1261`
+PREVIOUS_LOCAL_HEAD=`86f497672d0c34fdd01b24b5ce47f1337673b133`
+DISCOVERY_ACCEPTED=YES
 
 ## Acceptance status vocabulary
 
@@ -22,14 +22,17 @@ DISCOVERY_ACCEPTED=YES
 | --- | --- | --- |
 | PR436 remediation base (remote) | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` | Published Draft PR HEAD |
 | Local R2 HEAD | `5360263b963787ff712a7c9c8159090a893f1447` | Accepted local remediation |
-| `origin/main` (R3 resume) | `269c19169a7d08a457686ff1fab84f85c90091ac` | PR370 merge; **no automatic PR436 resync** |
+| `origin/main` (R3.1 reference) | `81790d2d07d581480c88ab3dbfdb1afb656ed3a7` | PR440 merge; **no automatic PR436 resync** |
+| PR440_MERGED | YES | CI optimizer-chain disposable Postgres |
+| Prior R3 main | `269c19169a7d08a457686ff1fab84f85c90091ac` | Superseded tip; architecture-unaffected delta to 81790d2d |
 | Historical review main (Agent G R2) | `3526c788ce0087a02b6f3dd6307e81e5b202a6d1` | Pre-PR435 merge review context |
 | PR435 PREVIOUS_REFERENCE | `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` | Historical superseded citation only |
 | PR435 ACCEPTED_FEATURE_REFERENCE | `97c0b5b3b96b506985a87c76f7c19cd4f40bee8d` | **Current accepted feature head (G-SDA-LOW-002)** |
 | PR435 MERGED_MAIN_REFERENCE | `01cc16cc111d6974061a79493b0be59181f36991` | Merge commit on main |
 | PR435 BYTE_IDENTITY_REFERENCE | `229e75e86300b646b70212609ab4238ec26e6889` | Seven B1A docs byte-identical where applicable |
 | PR435_MERGED | YES | Do not cite as OPEN DRAFT |
-| B1B1_LOCAL_HEAD (independent) | `67792f2120f51df3dcd1147572e0f541c223ab5b` | Not modified by this package |
+| B1B1_LOCAL_HEAD (independent) | `67792f2120f51df3dcd1147572e0f541c223ab5b` | Not modified; `B1B1_IMPLEMENTATION_EXISTS=YES`; publication separately gated |
+| PostgreSQL 16 official lock privilege check | Controller PASS 2026-12-10 | https://www.postgresql.org/docs/16/sql-select.html Description — SELECT + UPDATE≥1 column for FOR UPDATE / NO KEY UPDATE / SHARE / KEY SHARE |
 | Migration head | `000108` | Unchanged |
 | E2E schema pin | `108` | Unchanged |
 | Resync of PR436 onto new main | **NOT performed** | Controller: no automatic resync |
@@ -52,7 +55,7 @@ DISCOVERY_ACCEPTED=YES
 
 ## Agent C decisions C-008..C-011 (Controller-confirmed; not published in PR432)
 
-PR432 at `591f4d69` publishes **`CONTROLLER_DECISIONS_C_001_C_007.md` only**.  
+PR432 at `591f4d69` publishes **`CONTROLLER_DECISIONS_C_001_C_007.md` only**.
 **C-008..C-011 are not asserted as published in PR432.**
 
 | ID | Controller confirmation | Publication status |
@@ -109,25 +112,25 @@ R1 design remediation: `CONSOLIDATED_FINDINGS_REGISTER.md`, lock graph, profiles
 
 Required: post-lock-wait revalidation; expiry after lock wait; revocation concurrency; atomic consume+effect; txn rollback; SAVEPOINT rollback safety; idempotent replay; unknown outcome handling; deadlock retry; pool reuse without ambient authority.
 
-Not accepted as sufficient: single pre-transaction check; session GUC as authority.  
+Not accepted as sufficient: single pre-transaction check; session GUC as authority.
 **Not claimed proven by practical tests in this stage.**
 
 ## Identity requirements (docs only)
 
-Confirmed separate future identities: Shipment runtime LOGIN; Billing runtime LOGIN; Billing outbox worker LOGIN; Document runtime; Trusted grant issuer; Restricted POD writer NOLOGIN owner; Restricted Billing Authority NOLOGIN owner; Migration administrator.  
+Confirmed separate future identities: Shipment runtime LOGIN; Billing runtime LOGIN; Billing outbox worker LOGIN; Document runtime; Trusted grant issuer; Restricted POD writer NOLOGIN owner; Restricted Billing Authority NOLOGIN owner; Migration administrator.
 Rules: minimal privileges; forbidden SUPERUSER/BYPASSRLS/unauthorized SET ROLE; no shared freight fallback; credential + pool + process isolation. **No roles created.**
 
 ## Billing compatibility (PR435 ACCEPTED_FEATURE `97c0b5b3`; merged `01cc16cc`; byte-identity `229e75e8`)
 
 | Track | Shared-grant stance |
 | --- | --- |
-| B1B-1 predicate remediation | Independent (AUTH-C010); B1B-1 local work preserved; not edited here |
+| B1B-1 predicate remediation | Independent (AUTH-C010); `B1B1_IMPLEMENTATION_EXISTS=YES` @ `67792f21…`; alignment/publication separately gated; PG acceptance NOT_RUN; ≠ merged production claim |
 | B1B-2 dedicated identity foundation | Required (AUTH-C005) |
 | B1B-3 shared grant dependency | **Blocked** pending architecture + runtime proof; `B1B3_READY=NO` |
 | B1C outbox isolation | Required; claim vs per-message authority split; separate process + credential (two pools insufficient) |
 | Q-XS-01..11 | Family-scoped; buyer/carrier scopes; EXECUTE-only; no 000108 EXECUTE |
 
-PR435 not modified. Prior Billing findings remain open. See `BILLING_ACCEPTANCE_SPECS_B1_036_050.md` (draft only).  
+PR435 not modified. Prior Billing findings remain open. See `BILLING_ACCEPTANCE_SPECS_B1_036_050.md` (draft only).
 R3 Alternative A + company-match: `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`.
 
 ## Proposed implementation sequence (names only; not started)

@@ -1,17 +1,16 @@
-# Consolidated findings register (R3)
+# Consolidated findings register (R3.1)
 
-STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-0.1A-R3-FINAL-ARCHITECTURE-REMEDIATION`  
-PREVIOUS_LOCAL_HEAD (R2)=`5360263b963787ff712a7c9c8159090a893f1447`  
-CURRENT_MAIN=`269c19169a7d08a457686ff1fab84f85c90091ac`  
-PR435_MERGED=YES @ `01cc16cc…` (accepted feature `97c0b5b3…`)  
-`CONSOLIDATED_FINDINGS_TOTAL=21`  
+STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-0.1A-R3.1-DOCUMENTATION-FINALIZATION`
+PREVIOUS_LOCAL_HEAD (R3)=`c34a094cfa74aafc0cb86b9792a7cf92dcf23d7d`
+CURRENT_MAIN=`81790d2d07d581480c88ab3dbfdb1afb656ed3a7`
+PR435_MERGED=YES · PR440_MERGED=YES
+`CONSOLIDATED_FINDINGS_TOTAL=23`
 
-Breakdown: 9 prior C/G SDA + C-SDA-MED-004/005 + C-SDA-LOW-002 (R2 twelve)  
-\+ **C-SDA-MED-006** + **G-SDA-MED-006** + **G-SDA-LOW-002** (R3 three)  
-\+ report-only **B1A-001..006** (six; preserved IDs, not renamed).  
+Breakdown: prior **21** canonical entries preserved
+\+ **G-SDA-LOW-003** + **G-SDA-LOW-004** (R3.1 two).
 
-Status vocabulary: `DESIGN_REMEDIATION_PREPARED` / `DESIGN_REMEDIATED_PENDING_REVIEW` ≠ `DESIGN_ACCEPTED` ≠ `RUNTIME_REMEDIATED` ≠ `RUNTIME_PROVEN`.  
-**RUNTIME_FINDINGS_CLOSED=NO.** No finding marked CLOSED for runtime.
+Status vocabulary: `DESIGN_ACCEPTED` / `DESIGN_REMEDIATED_PENDING_REVIEW` / `IMPLEMENTATION_GATE` / `RUNTIME_PROOF_REQUIRED` ≠ `RUNTIME_PROVEN`.
+**RUNTIME_FINDINGS_CLOSED=NO.**
 
 ## Agent B preservation
 
@@ -99,6 +98,33 @@ ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1
 | RUNTIME_PROOF_REQUIRED | NO |
 | REMAINING_BLOCKER | None for citation |
 
+## G-SDA-LOW-003 — Ambiguous Alternative A steps 6–8 (R3.1)
+
+| Field | Value |
+| --- | --- |
+| ORIGINAL_EVIDENCE | Agent G R3: numbered steps 6–8 ambiguous (items vs company/lifecycle vs execution) |
+| DESIGN_REMEDIATION | Unified 10-step order: natural key → unique-wait → register FOR UPDATE → company → lifecycle (DRAFT\|CALCULATED for add-item) → item locks → execution segment → grant → mutation → commit |
+| SOURCE_DOCUMENT | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`; AUTH-038 |
+| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** (documentation remediated; verification pending) |
+| IMPLEMENTATION_GATE | YES |
+| RUNTIME_PROOF_REQUIRED | YES (PG-R3-04 semantics preserved; NOT_RUN) |
+| REMAINING_BLOCKER | Runtime / J verification |
+
+## G-SDA-LOW-004 — Stale dependency baseline / B1B1 wording (R3.1)
+
+| Field | Value |
+| --- | --- |
+| ORIGINAL_EVIDENCE | Agent G R3: dependency package lagged PR435/PR440 merge and B1B1 existence |
+| DESIGN_REMEDIATION | `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md` + Controller gates: main `81790d2d`, PR435/PR440 MERGED, `B1B1_IMPLEMENTATION_EXISTS=YES` @ `67792f21…`, publication separately gated, PG acceptance NOT_RUN |
+| SOURCE_DOCUMENT | `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md` |
+| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** |
+| RUNTIME_PROOF_REQUIRED | NO |
+| REMAINING_BLOCKER | B1B1 publication gate separate |
+
+## C-SDA-MED-006 design confirmation note
+
+Official PostgreSQL 16 SELECT Description verified by Controller **2026-12-10** → design requirement **CONFIRMED**. Status remains design-confirmed / implementation unverified (`IMPLEMENTATION_GATE` + `RUNTIME_PROOF_REQUIRED` for AUTH-043..048). Not runtime-closed.
+
 ## Report-only B1A-001..006 (preserved IDs)
 
 | FINDING_ID | STATUS | NOTES |
@@ -122,18 +148,18 @@ These remain report-only tracker IDs from Billing B1A review lineage; not re-ope
 | J-DWL-R2-LOW-001 | MARKER_RETENTION | Same |
 | J-DWL-R2-LOW-002 | ACCEPTANCE_MATRIX_TRACEABILITY | Same |
 
-`J-B1A-MED-003=OPEN_CROSS_REFERENCE_PRIMARY_SHIPMENT_COMMAND_AUTHORITY`.  
-GRANT-018 OPEN; GRANT-019 PARTIAL; GRANT-020 OPEN.  
-Dedicated service DB identities DOC_ONLY. Outbox separate process. Billing EXECUTE 000108 DENIED.  
+`J-B1A-MED-003=OPEN_CROSS_REFERENCE_PRIMARY_SHIPMENT_COMMAND_AUTHORITY`.
+GRANT-018 OPEN; GRANT-019 PARTIAL; GRANT-020 OPEN.
+Dedicated service DB identities DOC_ONLY. Outbox separate process. Billing EXECUTE 000108 DENIED.
 B1B-1 independence preserved. B1B-3 not ready. Financial runtime OFF. Cleanup activation forbidden.
 
 ## Four idempotency stores (preserved; not merged)
 
-1. Settlement idempotency  
-2. Shipment command idempotency  
-3. Document write-grant spend  
-4. Future shared scoped-grant consumption  
+1. Settlement idempotency
+2. Shipment command idempotency
+3. Document write-grant spend
+4. Future shared scoped-grant consumption
 
-Shipment atomic tuple: decision marker + scoped grant spend + command idempotency + decision.  
-Billing atomic tuple: scoped grant spend + financial register/settlement effect.  
+Shipment atomic tuple: decision marker + scoped grant spend + command idempotency + decision.
+Billing atomic tuple: scoped grant spend + financial register/settlement effect.
 No SAVEPOINT may leave protected effect without required spend or spend without required effect. Runtime enforcement unproven (AUTH-029, AUTH-040, B1-049 NOT_RUN).

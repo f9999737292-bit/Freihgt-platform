@@ -1,27 +1,41 @@
-# Dependency alignment and review packages (R2)
+# Dependency alignment and review packages (R3.1)
 
-## Same HEAD for C and G
+## Same HEAD for C and G / J
 
 | Field | Value |
 | --- | --- |
-| R2 review HEAD | **This branch’s local R2 commit** (see report `LOCAL_FINAL_HEAD`) |
-| Do not review | Stale R1 `3d3d302b` alone after R2 lands; remote `5f7dc74f` without R2 |
-| SAME_R2_HEAD_FOR_BOTH_REVIEWS | YES (required) |
+| Accepted R3 HEAD | `c34a094cfa74aafc0cb86b9792a7cf92dcf23d7d` |
+| R3.1 finalization HEAD | Local commit after this file (see report `LOCAL_FINAL_HEAD`) |
+| Remote PR436 (unpublished local R1–R3.1) | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` |
+| SAME_HEAD_FOR_C_G_J_PACKAGE | YES for R3.1 final HEAD |
 
-## Reference baseline (no resync)
+## Reference baseline (no resync) — G-SDA-LOW-004
 
 | Ref | Value |
 | --- | --- |
-| R1 local | `3d3d302b…` |
-| Remote PR436 | `5f7dc74f…` |
-| CURRENT_MAIN | `3526c788…` |
-| PR437 | Merged; **Controller accepted** |
-| PR435 REVIEWED | `229e75e8…` |
+| CURRENT_REFERENCE_MAIN | `81790d2d07d581480c88ab3dbfdb1afb656ed3a7` |
+| PR440_MERGED | **YES** (merge = current main; CI reliability for optimizer chain) |
+| PR435_MERGED | **YES** @ `01cc16cc…`; accepted feature `97c0b5b3…`; byte-identity `229e75e8…` |
+| Main delta since R3 (`269c1916`→`81790d2d`) | PR440 only (`.github/workflows/ci.yml` + NLO integration test harness) — **no Shared Authority architecture impact** |
 | Migration / E2E | `000108` / `108` |
+| Resync of PR436 onto main | **NOT performed** |
 
-## Canonical DWL findings (C-SDA-LOW-002 remediation)
+### B1B-1 independence (reconciled with Controller gates)
 
-**STALE_UNVERIFIED_REFERENCE_REMOVED=YES** for Agent C package wording.
+| Field | Value |
+| --- | --- |
+| B1B1_LOCAL_HEAD | `67792f2120f51df3dcd1147572e0f541c223ab5b` |
+| B1B1_IMPLEMENTATION_EXISTS | **YES** (local implementation preserved; **not** edited here) |
+| B1B1_INDEPENDENCE | Preserved (`AUTH-C010`) |
+| B1B1 alignment / publication | **Separately gated** — not authorized by this package |
+| B1B1 PostgreSQL acceptance | **NOT_RUN** |
+| Equate local impl with merged production | **NO** |
+| B1B3 | **Not authorized** (`B1B3_READY=NO`) |
+| Financial runtime | **OFF** |
+
+Prior wording `B1B1_IMPLEMENTATION_AUTHORIZED=NO` remains the **publication/activation** gate; it does **not** deny that a separate local implementation commit exists.
+
+## Canonical DWL findings (preserved)
 
 | ID | Canonical | Evidence |
 | --- | --- | --- |
@@ -31,32 +45,39 @@
 | J-DWL-R2-LOW-001 | MARKER_RETENTION | Same |
 | J-DWL-R2-LOW-002 | ACCEPTANCE_MATRIX_TRACEABILITY | Same |
 
-Distinguish: original reviewer evidence ≠ repository-published C-DWL text ≠ Controller confirmation. Do not invent missing repo paths for R2 ID strings.
-
-`J-B1A-MED-003=OPEN`.
+`J-B1A-MED-003=OPEN`. GRANT-018 OPEN; GRANT-019 PARTIAL; GRANT-020 OPEN.
 
 ## Preserved decisions
 
-Action pin; NOLOGIN wording; buyer/carrier; outbox claim/per-message; outbox process isolation; cross-schema SELECT deny; EXECUTE-only; 000108 EXECUTE deny; document non-expansion; four idempotency stores; object-storage boundary; B1B-1 independence (`B1B1_BLOCKED_BY_SHARED_GRANT=NO`, `B1B1_IMPLEMENTATION_AUTHORIZED=NO`).
+Action pin; NOLOGIN wording; buyer/carrier; outbox claim/per-message; outbox process isolation; cross-schema SELECT deny; EXECUTE-only; 000108 EXECUTE deny; document non-expansion; four idempotency stores; object-storage boundary; Alternative A register-first; company-match; unified Alternative A step order (G-SDA-LOW-003); PG16 lock privilege design (C-SDA-MED-006).
 
-## AGENT_C_REVIEW_PACKAGE (R2)
+`GLOBAL_LOCK_ORDER_ACCEPTED=NO`.
 
-| Field | Value |
-| --- | --- |
-| Scope | Register conflict retry; evidence-before-grant; marker+bidirectional SAVEPOINT; clock/linearization; privilege DML denial; cleanup; lock graph I1–I5 + include/close |
-| Docs | Lock graph; DWL addendum; txn/replay; identity matrix; findings register; this file |
-| HEAD | Local R2 final HEAD |
-| Gate | Do not treat GLOBAL_LOCK_ORDER as accepted |
-
-## AGENT_G_REVIEW_PACKAGE (R2)
+## AGENT_C_REVIEW_PACKAGE
 
 | Field | Value |
 | --- | --- |
-| Scope | Same lock graph version as C; include-in-register vs close; billing grant after evidence; cleanup vs active; buyer/carrier + EXECUTE-only unchanged |
-| Docs | Same R2 package |
-| HEAD | **Identical** local R2 final HEAD |
-| Gate | Confirm or amend register conflict DESIGN_BLOCKER |
+| Evidence | `ARCHITECTURE_ACCEPTABLE_WITH_GATES` (R3) |
+| Scope | Alternative A; privileges; SAVEPOINT; clock; lock graph |
+| Gate | Implementation + runtime proofs still required |
 
-## AGENT_J_REVIEW_PACKAGE
+## AGENT_G_REVIEW_PACKAGE
 
-After Controller publication GO; AUTH-C011; full `shared-database-authorization-0.1a/` at published R2 HEAD.
+| Field | Value |
+| --- | --- |
+| Evidence | `BILLING_R3_ALTERNATIVE_A_ACCEPTED_RUNTIME_NOT_RUN` |
+| Scope | Alternative A; company-match; LOW-003/004 docs; B1B-1 independence |
+| Gate | PG-R3-01..06 and Billing runtime NOT_RUN |
+
+## AGENT_J_REVIEW_PACKAGE (R3.1 — concise)
+
+| Field | Value |
+| --- | --- |
+| Accepted R3 HEAD | `c34a094cfa74aafc0cb86b9792a7cf92dcf23d7d` |
+| R3.1 final HEAD | Report `LOCAL_FINAL_HEAD` (parent must be R3) |
+| Exact delta | G-SDA-LOW-003 unified Alternative A steps; G-SDA-LOW-004 baseline/B1B1 reconciliation; PG16 official SELECT privilege citation |
+| C acceptance | ARCHITECTURE_ACCEPTABLE_WITH_GATES |
+| G acceptance | BILLING_R3_ALTERNATIVE_A_ACCEPTED_RUNTIME_NOT_RUN |
+| PostgreSQL 16 verification | Controller PASS — https://www.postgresql.org/docs/16/sql-select.html (Description); SELECT + UPDATE≥1 column for FOR UPDATE/NO KEY UPDATE/SHARE/KEY SHARE; date **2026-12-10** |
+| Remaining gates | GLOBAL_LOCK_ORDER; SAVEPOINT runtime; PG-R3-01..06; AUTH-029/036..048; B1-049; B1B3; financial OFF; GRANT-018/019/020; J-B1A-MED-003; dedicated identities DOC_ONLY; cleanup inactive; publication GO |
+| Publication | **NO** until Controller GO |
