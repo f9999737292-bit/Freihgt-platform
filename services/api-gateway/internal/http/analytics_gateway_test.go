@@ -354,6 +354,68 @@ func TestAnalyticsMembershipRequestRequiresActiveStatus(t *testing.T) {
 	}
 }
 
+func TestAnalyticsEmptyUserIdentityFailsClosed(t *testing.T) {
+	const (
+		secret  = "analytics-gateway-secret"
+		tenantA = "11111111-1111-1111-1111-111111111111"
+		shipper = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	)
+	var calls int
+	analytics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer analytics.Close()
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identityFixture{tenantID: tenantA, companies: []map[string]any{companyItem(shipper, "SHIPPER", "SHIPPER_ADMIN")}}.ServeHTTP(w, r)
+	}))
+	defer identity.Close()
+	router := analyticsRouter(t, secret, "gateway-internal-token", identity.URL, analytics.URL)
+	for _, userID := range []string{"", " "} {
+		rec := serveAnalytics(t, router, signAnalyticsToken(t, secret, userID, tenantA), "", "", "")
+		if rec.Code != http.StatusUnauthorized || calls != 0 {
+			t.Fatalf("user %q status=%d calls=%d body=%s", userID, rec.Code, calls, rec.Body.String())
+		}
+	}
+}
+
+func TestAnalyticsRoleWithdrawalDeniesNextRequest(t *testing.T) {
+	const (
+		secret  = "analytics-gateway-secret"
+		tenantA = "11111111-1111-1111-1111-111111111111"
+		shipper = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	)
+	var calls int
+	analytics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kpiId":"OPS_SHIPMENTS_TOTAL","definitionVersion":1,"measure":{"type":"COUNT","value":1},"generatedAt":"2026-10-07T18:00:00Z","dataFreshness":{"status":"UNKNOWN"},"completeness":"COMPLETE"}`))
+	}))
+	defer analytics.Close()
+	var mu sync.Mutex
+	role := "SHIPPER_ADMIN"
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		current := role
+		mu.Unlock()
+		identityFixture{tenantID: tenantA, companies: []map[string]any{companyItem(shipper, "SHIPPER", current)}}.ServeHTTP(w, r)
+	}))
+	defer identity.Close()
+	router := analyticsRouter(t, secret, "gateway-internal-token", identity.URL, analytics.URL)
+	token := signAnalyticsToken(t, secret, "user-1", tenantA)
+	allowed := serveAnalytics(t, router, token, "", "", "")
+	if allowed.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", allowed.Code, calls, allowed.Body.String())
+	}
+	mu.Lock()
+	role = "DRIVER"
+	mu.Unlock()
+	denied := serveAnalytics(t, router, token, "", "", "")
+	if denied.Code != http.StatusForbidden || calls != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", denied.Code, calls, denied.Body.String())
+	}
+}
+
 func TestAnalyticsAuthDisabledFailsClosed(t *testing.T) {
 	var calls int
 	analytics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

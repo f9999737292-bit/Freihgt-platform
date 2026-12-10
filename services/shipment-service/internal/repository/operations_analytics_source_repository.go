@@ -116,9 +116,10 @@ CROSS JOIN carrier_rows
 `
 
 // OperationsAnalyticsCompanyScopeStatement reads shipment facts for one
-// server-resolved company. It does not read delivery_disposition_cases:
-// those rows have no company column, and the current shipment carrier
-// pointer is not a case-time company fact.
+// server-resolved shipper company. It does not read delivery_disposition_cases.
+// $2 must be SHIPPER. There is no carrier_company_id authorization predicate:
+// that pointer is mutable and is not historical execution authority.
+// carrier_company_id below is only the shipper population's carrier breakdown.
 const OperationsAnalyticsCompanyScopeStatement = `
 WITH shipment_counts AS (
     SELECT
@@ -147,10 +148,8 @@ WITH shipment_counts AS (
         ) AS on_time_delivery_numerator
     FROM transport.shipments
     WHERE tenant_id = $1
-      AND (
-        ($2::text = 'SHIPPER' AND shipper_company_id = $3::uuid)
-        OR ($2::text = 'CARRIER' AND carrier_company_id = $3::uuid)
-      )
+      AND $2::text = 'SHIPPER'
+      AND shipper_company_id = $3::uuid
 ),
 carrier_counts AS (
     SELECT
@@ -181,10 +180,8 @@ carrier_counts AS (
     WHERE tenant_id = $1
       AND deleted_at IS NULL
       AND carrier_company_id IS NOT NULL
-      AND (
-        ($2::text = 'SHIPPER' AND shipper_company_id = $3::uuid)
-        OR ($2::text = 'CARRIER' AND carrier_company_id = $3::uuid)
-      )
+      AND $2::text = 'SHIPPER'
+      AND shipper_company_id = $3::uuid
     GROUP BY carrier_company_id
 ),
 carrier_rows AS (

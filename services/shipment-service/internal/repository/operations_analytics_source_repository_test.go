@@ -75,14 +75,20 @@ func TestOperationsAnalyticsCompanyScopeStatementDoesNotReadCases(t *testing.T) 
 		"from transport.shipments",
 		"where tenant_id = $1",
 		"shipper_company_id = $3::uuid",
-		"carrier_company_id = $3::uuid",
 		"$2::text = 'shipper'",
-		"$2::text = 'carrier'",
 		"carrier_company_id is not null",
 		"group by carrier_company_id",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Fatalf("missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"carrier_company_id = $3::uuid",
+		"$2::text = 'carrier'",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("unreachable carrier predicate %q", forbidden)
 		}
 	}
 	if strings.Contains(sql, "delivery_disposition_cases") {

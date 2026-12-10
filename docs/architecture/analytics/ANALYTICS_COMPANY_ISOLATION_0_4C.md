@@ -38,7 +38,9 @@ The public route remains `GET /api/v1/analytics/kpis/{kpiId}`. The gateway confi
 
 `X-Company-ID`, `X-Analytics-Scope`, `X-Analytics-Company-ID`, and query company identifiers supplied by the client are not authority. The gateway sets `X-Analytics-Scope` and, for shipper scope, `X-Analytics-Company-ID` on its own request to analytics-service. Analytics-service rejects `CARRIER` and any missing or invalid scope before it calls shipment-service. Shipment-service rejects `CARRIER` before the reader runs. `TENANT` together with a company id is 403.
 
-Tenant SQL keeps `tenant_id = $1`. Shipper SQL keeps that predicate and `shipper_company_id = $3`. The company statement still contains a `carrier_company_id` branch; the handler, analytics verifier, gateway resolver, and repository return 403 before that branch can run. Another tenant's rows stay excluded by `tenant_id`.
+Tenant SQL keeps `tenant_id = $1`. Shipper SQL keeps that predicate, requires `$2 = SHIPPER`, and filters `shipper_company_id = $3`. The company statement has no `carrier_company_id` authorization predicate. `carrier_company_id` remains only as the shipper population's carrier breakdown. Another tenant's rows stay excluded by `tenant_id` together with the shipper predicate.
+
+The gateway caller token and the analytics source caller token are service credentials. After the credential and the service name are accepted, the internal scope headers are trusted as server-built. They are not cryptographically bound to the end user. Redirects are still refused through `httpredirect.Do`. The token does not gain a new privilege.
 
 ## Return and redirect
 
