@@ -1,0 +1,13 @@
+name: Playwright Ubuntu APT preflight
+description: >-
+  Bounded APT index and required Playwright font package candidate validation
+  for Ubuntu GitHub Actions runners before Playwright install --with-deps.
+
+runs:
+  using: composite
+  steps:
+    - name: Playwright Ubuntu APT preflight
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash "${{ github.action_path }}/preflight.sh"

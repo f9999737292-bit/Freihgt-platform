@@ -1428,6 +1428,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Playwright Ubuntu APT preflight
+        uses: ./.github/actions/playwright-ubuntu-apt-preflight
+
       - name: Install Playwright Chromium
         working-directory: apps/web-procurement
         run: pnpm exec playwright install --with-deps chromium
