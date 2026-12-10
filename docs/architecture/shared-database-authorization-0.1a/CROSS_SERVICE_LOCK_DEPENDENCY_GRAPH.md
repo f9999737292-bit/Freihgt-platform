@@ -194,7 +194,8 @@ Additional: INCLUDE_IN_REGISTER_VS_CLOSE (Alternative A); CLEANUP_VS_ACTIVE_OPER
 
 ## Remaining blockers
 
-1. Global order not accepted — pending C/G/J (`GLOBAL_LOCK_ORDER_ACCEPTED=NO`)
+1. Global order not accepted (`GLOBAL_LOCK_ORDER_ACCEPTED=NO`) — C/G/J docs accepted with **implementation/runtime gates**
 2. Cleanup not accepted for activation
 3. Runtime proofs for I1–I5 / Alternative A / company-match / PG-R3-01..06 not executed
 4. Deadlock retry ≠ deadlock prevention proof
+5. `IMPLEMENTATION_AUTHORIZED=NO`

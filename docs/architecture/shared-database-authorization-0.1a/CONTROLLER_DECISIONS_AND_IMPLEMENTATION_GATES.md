@@ -22,9 +22,11 @@ DISCOVERY_ACCEPTED=YES
 | --- | --- | --- |
 | PR436 remediation base (remote) | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` | Published Draft PR HEAD |
 | Local R2 HEAD | `5360263b963787ff712a7c9c8159090a893f1447` | Accepted local remediation |
-| `origin/main` (R3.1 reference) | `81790d2d07d581480c88ab3dbfdb1afb656ed3a7` | PR440 merge; **no automatic PR436 resync** |
+| Reviewed R3.1 HEAD | `b826039399303ee22b697fe4c79113f1c7a641cc` | J accepted with implementation gates |
+| `origin/main` (R3.2 aligned) | `81790d2d07d581480c88ab3dbfdb1afb656ed3a7` | PR440 merge; MAIN_CI 48583865874 attempt 2 SUCCESS 76/76 |
 | PR440_MERGED | YES | CI optimizer-chain disposable Postgres |
-| Prior R3 main | `269c19169a7d08a457686ff1fab84f85c90091ac` | Superseded tip; architecture-unaffected delta to 81790d2d |
+| R3.2 controlled alignment | Ordinary merge of main into feature | Push/undraft/main-merge **NOT** performed |
+| IMPLEMENTATION_AUTHORIZED | **NO** | Documentation acceptance ≠ runtime GO |
 | Historical review main (Agent G R2) | `3526c788ce0087a02b6f3dd6307e81e5b202a6d1` | Pre-PR435 merge review context |
 | PR435 PREVIOUS_REFERENCE | `f3caccb03d3f4dd7febf7e265318ab20c51eb8dd` | Historical superseded citation only |
 | PR435 ACCEPTED_FEATURE_REFERENCE | `97c0b5b3b96b506985a87c76f7c19cd4f40bee8d` | **Current accepted feature head (G-SDA-LOW-002)** |
@@ -35,7 +37,7 @@ DISCOVERY_ACCEPTED=YES
 | PostgreSQL 16 official lock privilege check | Controller PASS 2026-12-10 | https://www.postgresql.org/docs/16/sql-select.html Description — SELECT + UPDATE≥1 column for FOR UPDATE / NO KEY UPDATE / SHARE / KEY SHARE |
 | Migration head | `000108` | Unchanged |
 | E2E schema pin | `108` | Unchanged |
-| Resync of PR436 onto new main | **NOT performed** | Controller: no automatic resync |
+| Resync / publication of PR436 | Controlled local merge only; **push/undraft/main-merge NO** | Waiting Controller publication GO |
 
 ## AUTH-C001..AUTH-C011 (Controller architecture decisions)
 

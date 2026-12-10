@@ -1,7 +1,10 @@
 # Consolidated findings register (R3.1)
 
-STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-0.1A-R3.1-DOCUMENTATION-FINALIZATION`
-PREVIOUS_LOCAL_HEAD (R3)=`c34a094cfa74aafc0cb86b9792a7cf92dcf23d7d`
+STAGE=`BINTRANS-SHARED-DATABASE-AUTHORIZATION-0.1A-R3.2-CONTROLLED-BASELINE-ALIGNMENT`
+REVIEWED_HEAD=`b826039399303ee22b697fe4c79113f1c7a641cc`
+J_FINAL_VERDICT=`R3.1_INDEPENDENT_ARCHITECTURE_DOCUMENTATION_ACCEPTED_WITH_IMPLEMENTATION_GATES`
+C_R3_REVIEW=`ACCEPTED_WITH_IMPLEMENTATION_GATES`
+G_R3_REVIEW=`ACCEPTED_WITH_RUNTIME_GATES`
 CURRENT_MAIN=`81790d2d07d581480c88ab3dbfdb1afb656ed3a7`
 PR435_MERGED=YES · PR440_MERGED=YES
 `CONSOLIDATED_FINDINGS_TOTAL=23`
@@ -50,9 +53,9 @@ ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1
 | ORIGINAL_EVIDENCE | Agent C: authority-first NEW_REGISTER + conflict wait under execution cycles with close |
 | DESIGN_REMEDIATION | **Controller Alternative A**: natural key `(tenant_id, register_number)`; resolve/insert/unique-wait **before** execution; known-register continuation; full rollback on authority deny after INSERT; no reservation table/advisory locks; no ON CONFLICT as wait elimination |
 | SOURCE_DOCUMENT | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md` |
-| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** |
+| REVIEW_STATUS | **DESIGN_ACCEPTED** |
 | RUNTIME_PROOF_REQUIRED | YES (PG-R3-01..06) |
-| REMAINING_BLOCKER | C/G acceptance; runtime proofs |
+| REMAINING_BLOCKER | Implementation + runtime proofs (not closed) |
 
 ## C-SDA-LOW-002 — Traceability / stale UNVERIFIED_REFERENCE
 
@@ -72,9 +75,9 @@ ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1
 | ORIGINAL_EVIDENCE | Agent C: privilege matrix incomplete for FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE / FOR KEY SHARE |
 | DESIGN_REMEDIATION | PG16: SELECT on used columns + UPDATE on ≥1 column per locked table; narrow column only; NOLOGIN definer holds locks; runtime EXECUTE-only; no broad UPDATE; AUTH-043..048 |
 | SOURCE_DOCUMENT | `IDENTITY_AND_PRIVILEGE_MATRIX.md` |
-| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** |
+| REVIEW_STATUS | **DESIGN_ACCEPTED** |
 | RUNTIME_PROOF_REQUIRED | YES |
-| REMAINING_BLOCKER | No GRANT/REVOKE executed; probes NOT_RUN |
+| REMAINING_BLOCKER | No GRANT/REVOKE executed; AUTH-043..048 NOT_RUN |
 
 ## G-SDA-MED-006 — Register company-match (R3)
 
@@ -83,9 +86,9 @@ ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1
 | ORIGINAL_EVIDENCE | Agent G R2: register number equality ≠ company equality; Billing R2 compatible except register conflict detection |
 | DESIGN_REMEDIATION | After register FOR UPDATE, match customer/contractor to server-loaded settlement parties; mismatch denies with no item/spend/reassignment; same Alternative A contract |
 | SOURCE_DOCUMENT | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md` |
-| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** |
+| REVIEW_STATUS | **DESIGN_ACCEPTED** |
 | RUNTIME_PROOF_REQUIRED | YES (PG-R3-04) |
-| REMAINING_BLOCKER | C/G acceptance; runtime |
+| REMAINING_BLOCKER | Runtime proofs NOT_RUN |
 
 ## G-SDA-LOW-002 — Stale PR435 HEAD citation (R3)
 
@@ -94,9 +97,9 @@ ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1
 | ORIGINAL_EVIDENCE | Agent G: stale `f3caccb0` citation after merge |
 | DESIGN_REMEDIATION | Cite accepted feature `97c0b5b3`, merged main `01cc16cc`, byte-identity `229e75e8`; PR435_MERGED=YES |
 | SOURCE_DOCUMENT | `CONTROLLER_DECISIONS_AND_IMPLEMENTATION_GATES.md` |
-| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** |
+| REVIEW_STATUS | **CLOSED_DOCUMENTATION** |
 | RUNTIME_PROOF_REQUIRED | NO |
-| REMAINING_BLOCKER | None for citation |
+| REMAINING_BLOCKER | None |
 
 ## G-SDA-LOW-003 — Ambiguous Alternative A steps 6–8 (R3.1)
 
@@ -105,19 +108,19 @@ ORIGINAL_EVIDENCE for the nine: Agent C/G reports on PR436 `5f7dc74f` / local R1
 | ORIGINAL_EVIDENCE | Agent G R3: numbered steps 6–8 ambiguous (items vs company/lifecycle vs execution) |
 | DESIGN_REMEDIATION | Unified 10-step order: natural key → unique-wait → register FOR UPDATE → company → lifecycle (DRAFT\|CALCULATED for add-item) → item locks → execution segment → grant → mutation → commit |
 | SOURCE_DOCUMENT | `CROSS_SERVICE_LOCK_DEPENDENCY_GRAPH.md`; AUTH-038 |
-| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** (documentation remediated; verification pending) |
-| IMPLEMENTATION_GATE | YES |
+| REVIEW_STATUS | **CLOSED_DOCUMENTATION** |
+| IMPLEMENTATION_GATE | YES (runtime/implementation still gated) |
 | RUNTIME_PROOF_REQUIRED | YES (PG-R3-04 semantics preserved; NOT_RUN) |
-| REMAINING_BLOCKER | Runtime / J verification |
+| REMAINING_BLOCKER | Runtime implementation gates only |
 
 ## G-SDA-LOW-004 — Stale dependency baseline / B1B1 wording (R3.1)
 
 | Field | Value |
 | --- | --- |
 | ORIGINAL_EVIDENCE | Agent G R3: dependency package lagged PR435/PR440 merge and B1B1 existence |
-| DESIGN_REMEDIATION | `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md` + Controller gates: main `81790d2d`, PR435/PR440 MERGED, `B1B1_IMPLEMENTATION_EXISTS=YES` @ `67792f21…`, publication separately gated, PG acceptance NOT_RUN |
+| DESIGN_REMEDIATION | Dependency + Controller gates reconciled; R3.2 aligned onto main `81790d2d` |
 | SOURCE_DOCUMENT | `DEPENDENCY_ALIGNMENT_AND_REVIEW_PACKAGES.md` |
-| REVIEW_STATUS | **DESIGN_REMEDIATED_PENDING_REVIEW** |
+| REVIEW_STATUS | **CLOSED_DOCUMENTATION** |
 | RUNTIME_PROOF_REQUIRED | NO |
 | REMAINING_BLOCKER | B1B1 publication gate separate |
 

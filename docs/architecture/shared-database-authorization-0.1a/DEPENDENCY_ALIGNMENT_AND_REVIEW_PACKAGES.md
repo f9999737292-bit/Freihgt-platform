@@ -1,13 +1,17 @@
-# Dependency alignment and review packages (R3.1)
+# Dependency alignment and review packages (R3.2)
 
 ## Same HEAD for C and G / J
 
 | Field | Value |
 | --- | --- |
 | Accepted R3 HEAD | `c34a094cfa74aafc0cb86b9792a7cf92dcf23d7d` |
-| R3.1 finalization HEAD | Local commit after this file (see report `LOCAL_FINAL_HEAD`) |
-| Remote PR436 (unpublished local R1–R3.1) | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` |
-| SAME_HEAD_FOR_C_G_J_PACKAGE | YES for R3.1 final HEAD |
+| Reviewed R3.1 HEAD (J) | `b826039399303ee22b697fe4c79113f1c7a641cc` |
+| J_FINAL_VERDICT | `R3.1_INDEPENDENT_ARCHITECTURE_DOCUMENTATION_ACCEPTED_WITH_IMPLEMENTATION_GATES` |
+| C_R3_REVIEW | `ACCEPTED_WITH_IMPLEMENTATION_GATES` |
+| G_R3_REVIEW | `ACCEPTED_WITH_RUNTIME_GATES` |
+| Remote PR436 (pre-publish) | `5f7dc74f6eac89b94e6172eaa69043d9363197f0` |
+| Local alignment | Ordinary merge of `origin/main` @ `81790d2d` into feature (R3.2); see report `ALIGNMENT_HEAD` / `LOCAL_FINAL_HEAD` |
+| G-SDA-LOW-003 / LOW-004 | **CLOSED_DOCUMENTATION** |
 
 ## Reference baseline (no resync) — G-SDA-LOW-004
 
@@ -18,7 +22,8 @@
 | PR435_MERGED | **YES** @ `01cc16cc…`; accepted feature `97c0b5b3…`; byte-identity `229e75e8…` |
 | Main delta since R3 (`269c1916`→`81790d2d`) | PR440 only (`.github/workflows/ci.yml` + NLO integration test harness) — **no Shared Authority architecture impact** |
 | Migration / E2E | `000108` / `108` |
-| Resync of PR436 onto main | **NOT performed** |
+| Controlled local alignment onto main | **YES** (ordinary merge; no rebase/reset/force-push/publish) |
+| STALE_BASE | **NO** after R3.2 merge |
 
 ### B1B-1 independence (reconciled with Controller gates)
 
