@@ -181,3 +181,49 @@ pwapt_validate_active_ubuntu_sources() {
   fi
   return 0
 }
+
+# Sanitized layout hint for hosted logs (basenames and layout class only).
+pwapt_summarize_active_source_layout() {
+  local root_list list_d f line key val
+  local traditional_active=0 deb822_mirror_file=0 deb822_direct=0
+  root_list="$(etc_apt_sources_list)"
+  if [[ -f "$root_list" && -s "$root_list" ]]; then
+    traditional_active=1
+  fi
+  list_d="$(etc_apt_sources_list_d)"
+  if [[ -d "$list_d" ]]; then
+    shopt -s nullglob
+    for f in "${list_d}"/*.sources "${list_d}"/*.list; do
+      [[ -f "$f" ]] || continue
+      case "$f" in
+        *.sources)
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ "$line" =~ ^# || -z "${line// }" ]] && continue
+            key="${line%%:*}"
+            val="${line#*:}"
+            val="$(printf '%s' "$val" | sed 's/^[[:space:]]*//')"
+            [[ "${key,,}" == "uris" ]] || continue
+            if [[ "$val" == *"mirror+file:"* ]]; then
+              deb822_mirror_file=1
+            elif [[ "$val" == http://* || "$val" == https://* ]]; then
+              deb822_direct=1
+            fi
+          done <"$f"
+          ;;
+        *.list)
+          traditional_active=1
+          ;;
+      esac
+    done
+    shopt -u nullglob
+  fi
+  if ((deb822_mirror_file)); then
+    printf '%s\n' "deb822_mirror_file"
+  elif ((deb822_direct)); then
+    printf '%s\n' "deb822_direct_archive"
+  elif ((traditional_active)); then
+    printf '%s\n' "traditional_sources_list"
+  else
+    printf '%s\n' "unknown"
+  fi
+}

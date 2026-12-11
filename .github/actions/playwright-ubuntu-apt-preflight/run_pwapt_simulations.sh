@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic PWAPT-001..039 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
+# Synthetic PWAPT-001..042 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
 set -euo pipefail
 
 ACTION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,6 +13,8 @@ export PWAPT_MAX_ATTEMPTS=3
 export PWAPT_PER_ATTEMPT_TIMEOUT_SEC=30
 export PWAPT_TOTAL_BUDGET_SEC=120
 export PWAPT_CMD_DIR="${MOCK_BIN}"
+export PWAPT_TIMEOUT_KILL_AFTER_SEC=0
+export PWAPT_SIMULATE_NON_ROOT=1
 
 pass=0
 fail=0
@@ -196,6 +198,7 @@ args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --preserve-status) preserve=1; shift ;;
+    --kill-after) shift; [[ $# -gt 0 ]] && shift ;;
     [0-9]*) duration="$1"; shift ;;
     *) break ;;
   esac
@@ -223,8 +226,10 @@ count=0
 if [[ -f "${state_dir}/apt_get_count" ]]; then
   count="$(cat "${state_dir}/apt_get_count")"
 fi
-count=$((count + 1))
-echo "$count" > "${state_dir}/apt_get_count"
+if ! [[ "$*" == *" -s"* ]]; then
+  count=$((count + 1))
+  echo "$count" > "${state_dir}/apt_get_count"
+fi
 if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
   case "${PWAPT_SCENARIO:-}" in
     slow_update_85|timing_prod_slow)
@@ -293,6 +298,14 @@ case "${PWAPT_SCENARIO:-}" in
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
     ;;
+  apt_permanent_permission)
+    if [[ "$*" == *update* ]]; then
+      echo "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)" >&2
+      exit 100
+    fi
+    echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
+    exit 0
+    ;;
   healthy|missing_candidates)
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
@@ -354,6 +367,9 @@ cat >"${MOCK_BIN}/sudo" <<'MOCK'
 while [[ $# -gt 0 && "$1" == "-n" ]]; do
   shift
 done
+if [[ "${PWAPT_SUDO_DENIED:-}" == "1" ]]; then
+  exit 1
+fi
 if [[ "${1:-}" == "true" ]]; then
   exit 0
 fi
@@ -532,6 +548,43 @@ unset PWAPT_DISABLE_SUDO
 export PWAPT_SCENARIO="apt_permission_denied"
 run_case "039" 0 "apt_permission_denied" "runner-github-ubuntu26"
 unset PWAPT_SIMULATE_NON_ROOT PWAPT_SCENARIO PWAPT_SUDO_INVOKED
+
+export PWAPT_SIMULATE_NON_ROOT=1
+export PWAPT_SUDO_DENIED=1
+run_case "040" 1 "healthy" "healthy"
+unset PWAPT_SUDO_DENIED
+
+export PWAPT_SIMULATE_NON_ROOT=1
+export PWAPT_SCENARIO="apt_permanent_permission"
+export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-041"
+rm -rf "${PWAPT_STATE_DIR}"; mkdir -p "${PWAPT_STATE_DIR}"
+run_case "041" 1 "apt_permanent_permission" "healthy"
+apt_count="$(cat "${PWAPT_STATE_DIR}/apt_get_count" 2>/dev/null || echo 0)"
+if [[ "$apt_count" -eq 1 ]]; then
+  echo "PWAPT-041b: PASS apt_get_count=${apt_count}"
+  pass=$((pass + 1))
+else
+  echo "PWAPT-041b: FAIL apt_get_count=${apt_count} expected 1"
+  fail=$((fail + 1))
+fi
+unset PWAPT_SIMULATE_NON_ROOT PWAPT_SCENARIO
+
+export PWAPT_TEST_ROOT="${FIXTURES}/healthy"
+export PWAPT_SCENARIO="healthy"
+export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-042"
+rm -rf "${PWAPT_STATE_DIR}"; mkdir -p "${PWAPT_STATE_DIR}"
+set +e
+bash "$PREFLIGHT" >/tmp/pwapt-042.out 2>/tmp/pwapt-042.err
+rc=$?
+set -e
+if [[ "$rc" -eq 0 ]] && grep -q 'PWAPT_DIAG: APT_PRIVILEGE_MODE=' /tmp/pwapt-042.err && grep -q 'PWAPT_DIAG: PREFLIGHT_TERMINAL_RESULT=success' /tmp/pwapt-042.err; then
+  echo "PWAPT-042: PASS diagnostics present"
+  pass=$((pass + 1))
+else
+  echo "PWAPT-042: FAIL rc=${rc}"
+  tail -n 15 /tmp/pwapt-042.err
+  fail=$((fail + 1))
+fi
 
 echo "PWAPT_SUMMARY pass=${pass} fail=${fail} not_run=${not_run}"
 if [[ "$fail" -ne 0 ]]; then

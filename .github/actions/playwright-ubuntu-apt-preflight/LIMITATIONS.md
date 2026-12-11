@@ -2,8 +2,11 @@
 
 ## Runtime proof
 
-- Git Bash **synthetic** simulations (PWAPT-001..039) are **not** Linux GitHub Actions runner proof.
+- Git Bash **synthetic** simulations (PWAPT-001..042) are **not** Linux GitHub Actions runner proof.
 - Production runners invoke `apt-get update` via passwordless `sudo -n` when the step user is non-root.
+- Non-root runners without passwordless sudo fail closed before APT mutation (no unprivileged `apt-get update` fallback).
+- Permanent APT privilege/index failures skip further readiness retries; transient failures keep bounded retries.
+- `timeout --kill-after` applies to the privileged `apt-get update` child tree (GNU timeout semantics on Linux runners).
 - **Hosted exact-head pilot CI** on `ubuntu-latest` is required before broad rollout.
 
 ## Playwright install coupling

@@ -31,9 +31,26 @@ source "${SCRIPT_DIR}/source_validate.sh"
 DEADLINE_START_TICK=0
 DEADLINE_CLOCK_SOURCE=""
 ATTEMPT_UPDATE_SUCCEEDED=0
+PWAPT_PRIVILEGE_MODE=""
+PWAPT_APT_FAILURE_CLASS=""
+PWAPT_APT_UPDATE_RESULT="not_run"
+PWAPT_ERROR_MODE_SUPPORT="pending"
+PWAPT_SAME_ATTEMPT_PACKAGE_CHECK="not_run"
+PWAPT_TERMINAL_RESULT="fail"
 
 log() { printf '%s\n' "$*" >&2; }
+pwapt_diagnostic() { log "PWAPT_DIAG: $1=$2"; }
 die() { log "ERROR: $*"; exit 1; }
+
+pwapt_emit_final_diagnostics() {
+  pwapt_diagnostic "MONOTONIC_CLOCK_SOURCE" "${DEADLINE_CLOCK_SOURCE:-unset}"
+  pwapt_diagnostic "APT_PRIVILEGE_MODE" "${PWAPT_PRIVILEGE_MODE:-unset}"
+  pwapt_diagnostic "APT_UPDATE_RESULT" "${PWAPT_APT_UPDATE_RESULT}"
+  pwapt_diagnostic "APT_ERROR_MODE_SUPPORT" "${PWAPT_ERROR_MODE_SUPPORT}"
+  pwapt_diagnostic "SAME_ATTEMPT_PACKAGE_CHECK" "${PWAPT_SAME_ATTEMPT_PACKAGE_CHECK}"
+  pwapt_diagnostic "PREFLIGHT_ELAPSED_TIME" "$(deadline_elapsed_sec)s"
+  pwapt_diagnostic "PREFLIGHT_TERMINAL_RESULT" "${PWAPT_TERMINAL_RESULT}"
+}
 
 # Monotonic execution tick (seconds). Linux runners use /proc/uptime; simulations use PWAPT_CLOCK_FILE.
 tick_monotonic_sec() {
@@ -120,6 +137,16 @@ pwapt_sudo_available() {
   env "${APT_LOCALE[@]}" "$sudo_cmd" -n true >/dev/null 2>&1
 }
 
+pwapt_privilege_mode_name() {
+  if [[ "$(pwapt_effective_uid)" -eq 0 ]]; then
+    echo "direct_root"
+  elif pwapt_sudo_available; then
+    echo "sudo_n"
+  else
+    echo "sudo_unavailable"
+  fi
+}
+
 pwapt_run_privileged() {
   if [[ "$(pwapt_effective_uid)" -eq 0 ]]; then
     env "${APT_LOCALE[@]}" "$@"
@@ -133,9 +160,18 @@ pwapt_run_privileged() {
     env "${APT_LOCALE[@]}" "$(command_path sudo)" -n env "${APT_LOCALE[@]}" "$@"
     return $?
   fi
-  env "${APT_LOCALE[@]}" "$@"
-  return $?
+  die "non-root runner without passwordless sudo -n (APT privilege fail-closed)"
 }
+
+pwapt_classify_apt_log_failure() {
+  local log_file=$1
+  [[ -f "$log_file" ]] || return 0
+  if LC_ALL=C grep -qEi 'Permission denied|Could not open lock file|a password is required|not allowed to execute|Must be root' "$log_file"; then
+    PWAPT_APT_FAILURE_CLASS="permanent"
+  fi
+}
+
+readonly PWAPT_TIMEOUT_KILL_AFTER_SEC="${PWAPT_TIMEOUT_KILL_AFTER_SEC:-5}"
 
 require_commands() {
   local missing=()
@@ -176,6 +212,7 @@ inspect_apt_source_configuration() {
     die "no active trusted Ubuntu archive source in APT configuration"
   fi
   log "PWAPT: active trusted Ubuntu APT sources validated"
+  pwapt_diagnostic "APT_SOURCE_LAYOUT" "$(pwapt_summarize_active_source_layout)"
 }
 
 apt_error_mode_supported() {
@@ -214,25 +251,37 @@ run_apt_update() {
   log_file="${PWAPT_APT_UPDATE_LOG:-$(mktemp -t pwapt-apt-update.XXXXXX)}"
   if apt_error_mode_supported; then
     err_flag=(-o APT::Update::Error-Mode=any)
+    PWAPT_ERROR_MODE_SUPPORT="yes"
   else
+    PWAPT_ERROR_MODE_SUPPORT="external_verification_pending"
     log "PWAPT: APT::Update::Error-Mode not verified supported; relying on exit status and Err: output (EXTERNAL_VERIFICATION_PENDING)"
   fi
+  pwapt_diagnostic "APT_ERROR_MODE_SUPPORT" "${PWAPT_ERROR_MODE_SUPPORT}"
 
   local update_rc=0
+  local -a timeout_kill_after=()
+  if ((PWAPT_TIMEOUT_KILL_AFTER_SEC > 0)); then
+    timeout_kill_after=(--kill-after "${PWAPT_TIMEOUT_KILL_AFTER_SEC}")
+  fi
   set +e
-  pwapt_run_privileged timeout --preserve-status "${effective_timeout}" \
+  pwapt_run_privileged timeout --preserve-status "${timeout_kill_after[@]}" "${effective_timeout}" \
     "$apt_get" -o Acquire::Retries=2 "${err_flag[@]}" update 2>&1 | tee "$log_file"
   update_rc="${PIPESTATUS[0]:-$?}"
   set -e
 
   if [[ "$update_rc" -eq 124 ]]; then
-    log "PWAPT: apt-get update timed out (effective_timeout=${effective_timeout}s; timeout kill may add scheduling tolerance)"
+    PWAPT_APT_UPDATE_RESULT="timeout"
+    log "PWAPT: apt-get update timed out (effective_timeout=${effective_timeout}s kill-after=${PWAPT_TIMEOUT_KILL_AFTER_SEC}s; SIGTERM then SIGKILL to privileged child tree)"
     ATTEMPT_UPDATE_SUCCEEDED=0
+    pwapt_diagnostic "APT_UPDATE_RESULT" "${PWAPT_APT_UPDATE_RESULT}"
     return 1
   fi
   if [[ "$update_rc" -ne 0 ]]; then
-    log "PWAPT: apt-get update failed (exit=${update_rc}, see ${log_file})"
+    PWAPT_APT_UPDATE_RESULT="fail_exit_${update_rc}"
+    pwapt_classify_apt_log_failure "$log_file"
+    log "PWAPT: apt-get update failed (exit=${update_rc}, class=${PWAPT_APT_FAILURE_CLASS:-transient}, see ${log_file})"
     ATTEMPT_UPDATE_SUCCEEDED=0
+    pwapt_diagnostic "APT_UPDATE_RESULT" "${PWAPT_APT_UPDATE_RESULT}"
     return 1
   fi
   if LC_ALL=C grep -qE '^Err:|^E: Failed to fetch|^E: Some index files failed to download' "$log_file"; then
@@ -246,6 +295,8 @@ run_apt_update() {
     return 1
   fi
   ATTEMPT_UPDATE_SUCCEEDED=1
+  PWAPT_APT_UPDATE_RESULT="success"
+  pwapt_diagnostic "APT_UPDATE_RESULT" "${PWAPT_APT_UPDATE_RESULT}"
   require_remaining_budget 1
   if [[ -n "${PWAPT_STATE_DIR:-}" ]]; then
     mkdir -p "${PWAPT_STATE_DIR}"
@@ -279,9 +330,13 @@ validate_required_package_candidates() {
   for pkg in "${REQUIRED_FONT_PACKAGES[@]}"; do
     require_remaining_budget 1
     if ! package_has_candidate "$pkg"; then
+      PWAPT_SAME_ATTEMPT_PACKAGE_CHECK="fail"
+      pwapt_diagnostic "SAME_ATTEMPT_PACKAGE_CHECK" "${PWAPT_SAME_ATTEMPT_PACKAGE_CHECK}"
       return 1
     fi
   done
+  PWAPT_SAME_ATTEMPT_PACKAGE_CHECK="pass"
+  pwapt_diagnostic "SAME_ATTEMPT_PACKAGE_CHECK" "${PWAPT_SAME_ATTEMPT_PACKAGE_CHECK}"
   log "PWAPT: required font package candidates available (${#REQUIRED_FONT_PACKAGES[@]} checked)"
   return 0
 }
@@ -295,13 +350,20 @@ attempt_readiness() {
 
 main() {
   local attempt sleep_sec rem
+  trap 'pwapt_emit_final_diagnostics' EXIT
   DEADLINE_START_TICK="$(tick_monotonic_sec)"
   DEADLINE_CLOCK_SOURCE="$(deadline_clock_source_name)"
   log "PWAPT: deadline start tick=${DEADLINE_START_TICK} budget=${TOTAL_BUDGET_SEC}s monotonic_source=${DEADLINE_CLOCK_SOURCE}"
   require_commands
   validate_ubuntu_context
+  PWAPT_PRIVILEGE_MODE="$(pwapt_privilege_mode_name)"
+  pwapt_diagnostic "APT_PRIVILEGE_MODE" "${PWAPT_PRIVILEGE_MODE}"
+  if [[ "${PWAPT_PRIVILEGE_MODE}" == "sudo_unavailable" ]]; then
+    die "non-root runner without passwordless sudo -n (APT privilege fail-closed)"
+  fi
 
   for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
+    PWAPT_APT_FAILURE_CLASS=""
     require_remaining_budget 1
     if ((attempt > 1)); then
       sleep_sec="${BACKOFF_SEC[$((attempt - 1))]:-12}"
@@ -318,10 +380,14 @@ main() {
     log "PWAPT: readiness attempt ${attempt}/${MAX_ATTEMPTS} (remaining=$(remaining_budget_sec)s)"
     if attempt_readiness; then
       require_remaining_budget 1
+      PWAPT_TERMINAL_RESULT="success"
       log "PWAPT: readiness established on attempt ${attempt} (elapsed=$(deadline_elapsed_sec)s monotonic_source=${DEADLINE_CLOCK_SOURCE})"
       exit 0
     fi
     log "PWAPT: attempt ${attempt} failed"
+    if [[ "${PWAPT_APT_FAILURE_CLASS}" == "permanent" ]]; then
+      die "permanent APT failure; skipping further retries (fail-closed)"
+    fi
     rem="$(remaining_budget_sec)"
     if ((attempt < MAX_ATTEMPTS && rem < 1)); then
       die "total preflight budget exhausted after attempt ${attempt}"
