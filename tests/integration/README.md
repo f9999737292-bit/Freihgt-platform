@@ -81,7 +81,7 @@ cp tests/integration/env.example tests/integration/.env
 | `TRANSPORT_ORDER_SERVICE_URL` | `http://localhost:8083` | transport-order-service |
 | `RFX_SERVICE_URL` | `http://localhost:8084` | rfx-service |
 | `SHIPMENT_SERVICE_URL` | `http://localhost:8085` | shipment-service |
-| `DOCUMENT_SERVICE_URL` | `http://localhost:8086` | document-service |
+| `DOCUMENT_SERVICE_URL` | `http://127.0.0.1:8086` | document-service |
 | `BILLING_REGISTER_SERVICE_URL` | `http://localhost:8087` | billing-register-service |
 | `POSTGRES_CONTAINER` | `freight_postgres` | Docker container name |
 | `TENANT_CODE` | `test-tenant` | Tenant code inserted via SQL |

@@ -1,17 +1,20 @@
+//go:build integration
+
 package sourceclient
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -233,7 +236,7 @@ func startTrackingHarness(t *testing.T) trackingHarness {
 	dir := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", "tracking-service"))
 	cmd := exec.Command("go", "run", "./cmd/nlo10d-contract-harness")
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
+	cmd.Env = trackingHarnessProcessEnv()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -247,17 +250,38 @@ func startTrackingHarness(t *testing.T) trackingHarness {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	var (
+		stopOnce sync.Once
+		waitErr  error
+	)
 	stop := func() {
-		_ = stdin.Close()
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(20 * time.Second):
-			_ = cmd.Process.Kill()
-		}
+		stopOnce.Do(func() {
+			_ = stdin.Close()
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case waitErr = <-done:
+			case <-time.After(20 * time.Second):
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+				waitErr = fmt.Errorf("tracking harness stop timed out")
+			}
+		})
 	}
-	t.Cleanup(stop)
+	t.Cleanup(func() {
+		stop()
+		if waitErr != nil {
+			t.Errorf("tracking harness exit: %v", waitErr)
+			return
+		}
+		line, ok := ownedCleanupSuccessDiagnostic(stderr.String())
+		if !ok {
+			t.Error("missing OWNED_DATABASE_CLEANUP=SUCCESS after owned database cleanup")
+			return
+		}
+		t.Log(line)
+	})
 	reader := bufio.NewReader(stdout)
 	type lineResult struct {
 		line string
@@ -290,11 +314,11 @@ func startTrackingHarness(t *testing.T) trackingHarness {
 			}
 			if res.err != nil && (url == "" || recordedRaw == "" || observedRaw == "") {
 				stop()
-				t.Fatalf("harness exited: %v %s", res.err, stderr.String())
+				t.Fatalf("harness exited: %v %s", res.err, redactHarnessDiagnostics(stderr.String()))
 			}
 		case <-deadline.C:
 			stop()
-			t.Fatalf("harness startup timed out: %s", stderr.String())
+			t.Fatalf("harness startup timed out: %s", redactHarnessDiagnostics(stderr.String()))
 		}
 	}
 	go io.Copy(io.Discard, reader)

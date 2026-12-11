@@ -32,7 +32,7 @@ Features:
 | `TRANSPORT_ORDER_SERVICE_URL` | `http://localhost:8083` | transport-order-service |
 | `RFX_SERVICE_URL` | `http://localhost:8084` | rfx-service |
 | `SHIPMENT_SERVICE_URL` | `http://localhost:8085` | shipment-service |
-| `DOCUMENT_SERVICE_URL` | `http://localhost:8086` | document-service |
+| `DOCUMENT_SERVICE_URL` | `http://localhost:8086` | document-service. Compose overrides this to `http://document-service:8086`. The default Compose publish is `127.0.0.1:8086`. |
 | `BILLING_REGISTER_SERVICE_URL` | `http://localhost:8087` | billing-register-service |
 | `AUTH_ENABLED` | `false` | Enable JWT protection |
 | `JWT_SECRET` | `dev_secret_change_me` | JWT HMAC secret (must match identity-service) |
