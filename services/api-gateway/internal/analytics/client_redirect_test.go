@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freight-platform/api-gateway/internal/analyticsrbac"
 	"github.com/freight-platform/api-gateway/internal/platform/httpredirect"
 )
 
@@ -20,7 +21,7 @@ func TestGetKPIRejectsForeignRedirect(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusFound, Header: header, Body: io.NopCloser(strings.NewReader("")), Request: req, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1}, nil
 	})
 	client := NewClient(&http.Client{Transport: transport}, "http://analytics.internal", "internal-secret")
-	_, _, err := client.GetKPI(context.Background(), "on-time", "tenant-secret", "")
+	_, _, err := client.GetKPI(context.Background(), "on-time", "tenant-secret", "", analyticsrbac.Scope{Kind: analyticsrbac.ScopeTenant})
 	if !errors.Is(err, httpredirect.ErrRejected) || host != "analytics.internal" || strings.Contains(err.Error(), "tenant-secret") {
 		t.Fatalf("host=%s err=%v", host, err)
 	}

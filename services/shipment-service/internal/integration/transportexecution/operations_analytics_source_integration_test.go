@@ -5,24 +5,119 @@ package transportexecution
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freight-platform/shipment-service/internal/domain"
 	shipmenthttp "github.com/freight-platform/shipment-service/internal/http"
 	"github.com/freight-platform/shipment-service/internal/repository"
 )
 
+func TestOperationsAnalyticsSourceDatabaseMode(t *testing.T) {
+	const valid = "postgres://rfx_test:rfx_test@127.0.0.1:5432/freight_test?sslmode=disable"
+	t.Run("local embedded only when unconfigured", func(t *testing.T) {
+		t.Setenv("REQUIRE_TEST_DATABASE", "")
+		t.Setenv("TEST_DATABASE_URL", "")
+		t.Setenv("CI", "")
+		external, err := analyticsDatabasePlan()
+		if err != nil || external {
+			t.Fatalf("external=%v err=%v", external, err)
+		}
+	})
+	t.Run("missing url", func(t *testing.T) {
+		t.Setenv("REQUIRE_TEST_DATABASE", "1")
+		t.Setenv("TEST_DATABASE_URL", "")
+		t.Setenv("CI", "")
+		if _, err := analyticsDatabasePlan(); err == nil {
+			t.Fatal("missing TEST_DATABASE_URL was accepted")
+		}
+	})
+	t.Run("invalid requirement", func(t *testing.T) {
+		t.Setenv("REQUIRE_TEST_DATABASE", "maybe")
+		t.Setenv("TEST_DATABASE_URL", valid)
+		t.Setenv("CI", "")
+		if _, err := analyticsDatabasePlan(); err == nil {
+			t.Fatal("invalid REQUIRE_TEST_DATABASE was accepted")
+		}
+	})
+	t.Run("invalid url", func(t *testing.T) {
+		t.Setenv("REQUIRE_TEST_DATABASE", "1")
+		t.Setenv("TEST_DATABASE_URL", "not-a-database-url")
+		t.Setenv("CI", "true")
+		if _, err := analyticsDatabasePlan(); err == nil {
+			t.Fatal("invalid TEST_DATABASE_URL was accepted")
+		}
+	})
+	t.Run("required external does not select embedded", func(t *testing.T) {
+		t.Setenv("REQUIRE_TEST_DATABASE", "1")
+		t.Setenv("TEST_DATABASE_URL", valid)
+		t.Setenv("CI", "")
+		external, err := analyticsDatabasePlan()
+		if err != nil || !external {
+			t.Fatalf("external=%v err=%v", external, err)
+		}
+	})
+	t.Run("ci without url", func(t *testing.T) {
+		t.Setenv("REQUIRE_TEST_DATABASE", "")
+		t.Setenv("TEST_DATABASE_URL", "")
+		t.Setenv("CI", "true")
+		if _, err := analyticsDatabasePlan(); err == nil {
+			t.Fatal("CI without TEST_DATABASE_URL was accepted")
+		}
+	})
+}
+
+func analyticsDatabasePlan() (bool, error) {
+	raw := strings.TrimSpace(os.Getenv("REQUIRE_TEST_DATABASE"))
+	required := false
+	if raw != "" {
+		switch strings.ToLower(raw) {
+		case "1", "true", "yes", "on":
+			required = true
+		case "0", "false", "no", "off":
+		default:
+			return false, errors.New("invalid REQUIRE_TEST_DATABASE")
+		}
+	}
+	adminURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	ci := strings.EqualFold(strings.TrimSpace(os.Getenv("CI")), "true")
+	if required || ci || adminURL != "" {
+		if adminURL == "" {
+			return false, errors.New("TEST_DATABASE_URL is required")
+		}
+		if _, err := pgxpool.ParseConfig(adminURL); err != nil {
+			return false, errors.New("TEST_DATABASE_URL is invalid")
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func startAnalyticsPostgres(t *testing.T) *execEnv {
+	t.Helper()
+	useExternal, err := analyticsDatabasePlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if useExternal {
+		t.Setenv("CI", "true")
+	}
+	return startPostgres(t)
+}
+
 func TestOperationsAnalyticsSourceContract(t *testing.T) {
-	env := startPostgres(t)
+	env := startAnalyticsPostgres(t)
 	if err := execSQLFile(env.ctx, env.pool, filepath.Join(env.migrations, "000093_tms_delivery_disposition_v0_1.up.sql")); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +161,18 @@ func TestOperationsAnalyticsSourceContract(t *testing.T) {
 		TenantID: tenantB, ShipmentTotal: 2, OnTimeDeliveryDenominator: 1, OnTimeDeliveryNumerator: 1, ReturnCaseCount: 1, RedirectCaseCount: 1,
 	}
 	assertAnalyticsV1(t, readAnalyticsSource(t, router, tenantB), wantB)
+	ownShipper := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeShipper, graphA.shipper)
+	if ownShipper.TenantID != tenantA || ownShipper.ShipmentTotal != 6 || ownShipper.OnTimePickupDenominator != 0 || ownShipper.OnTimePickupNumerator != 0 || ownShipper.OnTimeDeliveryDenominator != 3 || ownShipper.OnTimeDeliveryNumerator != 2 || ownShipper.ReturnCaseCount != 0 || ownShipper.RedirectCaseCount != 0 || ownShipper.DispositionScope != domain.DispositionScopeUnavailable {
+		t.Fatalf("AN-SEC-002 %+v", ownShipper)
+	}
+	ownTenantB := readAnalyticsSourceScoped(t, router, tenantB, domain.AnalyticsScopeShipper, graphB.shipper)
+	if ownTenantB.ShipmentTotal != 2 || ownTenantB.ReturnCaseCount != 0 || ownTenantB.RedirectCaseCount != 0 || ownTenantB.DispositionScope != domain.DispositionScopeUnavailable {
+		t.Fatalf("AN-SEC-002 tenant B %+v", ownTenantB)
+	}
+	foreignShipperOnTenantB := readAnalyticsSourceScoped(t, router, tenantB, domain.AnalyticsScopeShipper, graphA.shipper)
+	if foreignShipperOnTenantB.ShipmentTotal != 0 || foreignShipperOnTenantB.ReturnCaseCount != 0 || foreignShipperOnTenantB.RedirectCaseCount != 0 || len(foreignShipperOnTenantB.Carriers) != 0 {
+		t.Fatalf("AN-SEC-005 %+v", foreignShipperOnTenantB)
+	}
 	emptyID := uuid.New()
 	assertAnalyticsV1(t, readAnalyticsSource(t, router, emptyID), domain.OperationsAnalyticsSourceSnapshot{TenantID: emptyID})
 	assertAnalyticsIndexPlan(t, env, tenantA)
@@ -112,6 +219,7 @@ func readAnalyticsSource(t *testing.T, router http.Handler, tenantID uuid.UUID) 
 	req.Header.Set("X-Internal-Service-Token", "analytics-source-caller")
 	req.Header.Set("X-Internal-Service-Name", "analytics-service")
 	req.Header.Set("X-Tenant-ID", tenantID.String())
+	req.Header.Set("X-Analytics-Scope", domain.AnalyticsScopeTenant)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -261,7 +369,7 @@ func insertAnalyticsCase(t *testing.T, env *execEnv, tenantID uuid.UUID, exec an
 }
 
 func TestOperationsAnalyticsSourcePickupAndCarriers(t *testing.T) {
-	env := startPostgres(t)
+	env := startAnalyticsPostgres(t)
 	if err := execSQLFile(env.ctx, env.pool, filepath.Join(env.migrations, "000093_tms_delivery_disposition_v0_1.up.sql")); err != nil {
 		t.Fatal(err)
 	}
@@ -332,6 +440,71 @@ func TestOperationsAnalyticsSourcePickupAndCarriers(t *testing.T) {
 	if legacy.ShipmentTotal != 6 || legacy.OnTimeDeliveryDenominator != 4 || legacy.OnTimeDeliveryNumerator != 3 || legacy.OnTimePickupDenominator != 0 || legacy.OnTimePickupNumerator != 0 || legacy.Carriers != nil {
 		t.Fatalf("SRC03B_14 %+v", legacy)
 	}
+	// AN-SEC-003/014/015: carrier scope is denied before SQL. carrier_company_id is not historical authority.
+	expectAnalyticsSourceDenied(t, router, tenantA, domain.AnalyticsScopeCarrier, graphA.carrier)
+	expectAnalyticsSourceDenied(t, router, tenantA, domain.AnalyticsScopeCarrier, carrierB)
+	shipper := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeShipper, graphA.shipper)
+	if shipper.ShipmentTotal != 6 || shipper.OnTimePickupDenominator != 4 || shipper.OnTimePickupNumerator != 3 || shipper.OnTimeDeliveryDenominator != 4 || shipper.OnTimeDeliveryNumerator != 3 || len(shipper.Carriers) != 2 || shipper.ReturnCaseCount != 0 || shipper.RedirectCaseCount != 0 || shipper.DispositionScope != domain.DispositionScopeUnavailable {
+		t.Fatalf("AN-SEC-002 %+v", shipper)
+	}
+	foreignShipper := seedCompany(t, env, tenantA, "SHIPPER", "Analytics other shipper")
+	otherGraph := graphA
+	otherGraph.shipper = foreignShipper
+	insertAnalyticsOperationalShipment(t, env, tenantA, otherGraph, &carrierB, &equalAt, &equalAt, &equalAt, &equalAt, false)
+	after := readAnalyticsSourceV2(t, router, tenantA, tenantB)
+	if after.ShipmentTotal != 7 {
+		t.Fatalf("tenant after extra shipper %+v", after)
+	}
+	stillOwn := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeShipper, graphA.shipper)
+	if stillOwn.ShipmentTotal != 6 || stillOwn.OnTimePickupDenominator != 4 || stillOwn.OnTimePickupNumerator != 3 || stillOwn.OnTimeDeliveryDenominator != 4 || stillOwn.OnTimeDeliveryNumerator != 3 || len(stillOwn.Carriers) != 2 {
+		t.Fatalf("AN-SEC-004 own shipper %+v", stillOwn)
+	}
+	otherShipper := readAnalyticsSourceScoped(t, router, tenantA, domain.AnalyticsScopeShipper, foreignShipper)
+	if otherShipper.ShipmentTotal != 1 || otherShipper.OnTimePickupDenominator != 1 || otherShipper.OnTimePickupNumerator != 1 || otherShipper.OnTimeDeliveryDenominator != 1 || otherShipper.OnTimeDeliveryNumerator != 1 || len(otherShipper.Carriers) != 1 || otherShipper.Carriers[0].CarrierCompanyID != carrierB {
+		t.Fatalf("AN-SEC-004 other shipper %+v", otherShipper)
+	}
+	crossTenantShipper := readAnalyticsSourceScoped(t, router, tenantB, domain.AnalyticsScopeShipper, graphA.shipper)
+	if crossTenantShipper.ShipmentTotal != 0 || len(crossTenantShipper.Carriers) != 0 || crossTenantShipper.OnTimePickupDenominator != 0 || crossTenantShipper.OnTimeDeliveryDenominator != 0 {
+		t.Fatalf("AN-SEC-005 %+v", crossTenantShipper)
+	}
+	expectAnalyticsSourceDenied(t, router, tenantB, domain.AnalyticsScopeCarrier, graphA.carrier)
+}
+
+func expectAnalyticsSourceDenied(t *testing.T, router http.Handler, tenantID uuid.UUID, kind string, companyID uuid.UUID) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/internal/v1/analytics/operations-foundation-v2?tenant_id="+uuid.NewString(), nil)
+	req.Header.Set("X-Internal-Service-Token", "analytics-source-caller")
+	req.Header.Set("X-Internal-Service-Name", "analytics-service")
+	req.Header.Set("X-Tenant-ID", tenantID.String())
+	req.Header.Set("X-Company-ID", uuid.NewString())
+	req.Header.Set("X-Analytics-Scope", kind)
+	req.Header.Set("X-Analytics-Company-ID", companyID.String())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), `"shipmentTotal"`) {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func readAnalyticsSourceScoped(t *testing.T, router http.Handler, tenantID uuid.UUID, kind string, companyID uuid.UUID) domain.OperationsAnalyticsSourceSnapshot {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/internal/v1/analytics/operations-foundation-v2?tenant_id="+uuid.NewString(), nil)
+	req.Header.Set("X-Internal-Service-Token", "analytics-source-caller")
+	req.Header.Set("X-Internal-Service-Name", "analytics-service")
+	req.Header.Set("X-Tenant-ID", tenantID.String())
+	req.Header.Set("X-Company-ID", uuid.NewString())
+	req.Header.Set("X-Analytics-Scope", kind)
+	req.Header.Set("X-Analytics-Company-ID", companyID.String())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	var snap domain.OperationsAnalyticsSourceSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	return snap
 }
 
 func readAnalyticsSourceV2(t *testing.T, router http.Handler, tenantID, spoofed uuid.UUID) domain.OperationsAnalyticsSourceSnapshot {
@@ -340,6 +513,7 @@ func readAnalyticsSourceV2(t *testing.T, router http.Handler, tenantID, spoofed 
 	req.Header.Set("X-Internal-Service-Token", "analytics-source-caller")
 	req.Header.Set("X-Internal-Service-Name", "analytics-service")
 	req.Header.Set("X-Tenant-ID", tenantID.String())
+	req.Header.Set("X-Analytics-Scope", domain.AnalyticsScopeTenant)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
