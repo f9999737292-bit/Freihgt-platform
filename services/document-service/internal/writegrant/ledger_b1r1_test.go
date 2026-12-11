@@ -1,3 +1,5 @@
+//go:build integration
+
 package writegrant
 
 import (
@@ -187,48 +189,55 @@ func reusePool(t *testing.T, ctx context.Context, app *pgxpool.Pool, tenant stri
 
 func atomicSpend(t *testing.T, ctx context.Context, admin, app *pgxpool.Pool) {
 	t.Helper()
-	claims := sampleClaims()
-	number := "B1R1-" + uuid.NewString()[:8]
-	tx, err := app.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := insertDraft(ctx, tx, claims.TenantID, number); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Spend(WithVerified(ctx, Verified{Claims: claims}), tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if countJTI(t, ctx, admin, claims.JWTID) != 0 || countDocuments(t, ctx, admin, number) != 0 {
-		t.Fatal("B1R1-007 rollback left a row")
-	}
-
-	claims = sampleClaims()
-	number = "B1R1-" + uuid.NewString()[:8]
-	if err := withTx(ctx, app, func(tx pgx.Tx) error {
+	var claims writeauthority.GrantClaims
+	var number string
+	t.Run("B1R1-007", func(t *testing.T) {
+		claims = sampleClaims()
+		number = "B1R1-" + uuid.NewString()[:8]
+		tx, err := app.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := insertDraft(ctx, tx, claims.TenantID, number); err != nil {
-			return err
+			t.Fatal(err)
 		}
-		var documentID string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM documents.documents WHERE document_number = $1`, number).Scan(&documentID); err != nil {
-			return err
+		if _, err := Spend(WithVerified(ctx, Verified{Claims: claims}), tx); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO documents.document_versions (document_id, version_number) VALUES ($1::uuid, 1)`, documentID); err != nil {
-			return err
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
 		}
-		replay, err := Spend(WithVerified(ctx, Verified{Claims: claims}), tx)
-		if err != nil || replay {
-			return fmt.Errorf("spend replay=%t err=%v", replay, err)
+		if countJTI(t, ctx, admin, claims.JWTID) != 0 || countDocuments(t, ctx, admin, number) != 0 {
+			t.Fatal("B1R1-007 rollback left a row")
 		}
-		return InsertCreateIdempotency(ctx, tx, claims.TenantID, claims.CompanyID, "atomic-"+number, claims.RequestBindingHash, documentID, claims.JWTID)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if countJTI(t, ctx, admin, claims.JWTID) != 1 || countDocuments(t, ctx, admin, number) != 1 {
-		t.Fatal("B1R1-007 commit did not keep both rows")
+
+		claims = sampleClaims()
+		number = "B1R1-" + uuid.NewString()[:8]
+		if err := withTx(ctx, app, func(tx pgx.Tx) error {
+			if err := insertDraft(ctx, tx, claims.TenantID, number); err != nil {
+				return err
+			}
+			var documentID string
+			if err := tx.QueryRow(ctx, `SELECT id::text FROM documents.documents WHERE document_number = $1`, number).Scan(&documentID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO documents.document_versions (document_id, version_number) VALUES ($1::uuid, 1)`, documentID); err != nil {
+				return err
+			}
+			replay, err := Spend(WithVerified(ctx, Verified{Claims: claims}), tx)
+			if err != nil || replay {
+				return fmt.Errorf("spend replay=%t err=%v", replay, err)
+			}
+			return InsertCreateIdempotency(ctx, tx, claims.TenantID, claims.CompanyID, "atomic-"+number, claims.RequestBindingHash, documentID, claims.JWTID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if countJTI(t, ctx, admin, claims.JWTID) != 1 || countDocuments(t, ctx, admin, number) != 1 {
+			t.Fatal("B1R1-007 commit did not keep both rows")
+		}
+	})
+	if t.Failed() {
+		return
 	}
 	if err := withTx(ctx, app, func(tx pgx.Tx) error {
 		replay, err := Spend(WithVerified(ctx, Verified{Claims: claims}), tx)
@@ -297,33 +306,42 @@ func replayBinding(t *testing.T, ctx context.Context, admin, app *pgxpool.Pool) 
 		}},
 	}
 	for _, item := range changed {
-		next := base
-		item.edit(&next)
-		err := withTx(ctx, app, func(tx pgx.Tx) error {
-			_, err := Spend(WithVerified(ctx, Verified{Claims: next}), tx)
-			return err
+		item := item
+		t.Run(item.name, func(t *testing.T) {
+			next := base
+			item.edit(&next)
+			err := withTx(ctx, app, func(tx pgx.Tx) error {
+				_, err := Spend(WithVerified(ctx, Verified{Claims: next}), tx)
+				return err
+			})
+			if !errors.Is(err, ErrConflict) {
+				t.Fatalf("%s err=%v", item.name, err)
+			}
+			if item.name != "B1R1-013" {
+				return
+			}
+			bound := base
+			bound.ResourceBinding = map[string]any{"related_entity_id": uuid.NewString()}
+			err = withTx(ctx, app, func(tx pgx.Tx) error {
+				_, err := Spend(WithVerified(ctx, Verified{Claims: bound}), tx)
+				return err
+			})
+			if !errors.Is(err, ErrConflict) {
+				t.Fatalf("B1R1-013 binding err=%v", err)
+			}
 		})
-		if !errors.Is(err, ErrConflict) {
-			t.Fatalf("%s err=%v", item.name, err)
-		}
 	}
-	bound := base
-	bound.ResourceBinding = map[string]any{"related_entity_id": uuid.NewString()}
-	err := withTx(ctx, app, func(tx pgx.Tx) error {
-		_, err := Spend(WithVerified(ctx, Verified{Claims: bound}), tx)
-		return err
-	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("B1R1-013 binding err=%v", err)
+	if t.Failed() {
+		return
 	}
 	expired := base
 	expired.ExpiresAt = base.ExpiresAt + 30
-	err = withTx(ctx, app, func(tx pgx.Tx) error {
+	expiredErr := withTx(ctx, app, func(tx pgx.Tx) error {
 		_, err := Spend(WithVerified(ctx, Verified{Claims: expired}), tx)
 		return err
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("B1R1-016 expiration err=%v", err)
+	if !errors.Is(expiredErr, ErrConflict) {
+		t.Fatalf("B1R1-016 expiration err=%v", expiredErr)
 	}
 	if countJTI(t, ctx, admin, base.JWTID) != 1 {
 		t.Fatal("replay mismatch inserted another ledger row")

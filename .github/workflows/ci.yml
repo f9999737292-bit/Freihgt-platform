@@ -145,6 +145,123 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: go test ./...
 
+  document-write-boundary-postgres-integration:
+    name: document-write-boundary-postgres-integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: rfx_test
+          POSTGRES_PASSWORD: rfx_test
+          POSTGRES_DB: freight_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: true
+      TEST_DATABASE_URL: postgres://rfx_test:rfx_test@localhost:5432/freight_test?sslmode=disable
+      REQUIRE_TEST_DATABASE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: |
+            packages/shared-go/go.sum
+            services/document-service/go.sum
+
+      - name: Document write boundary external PostgreSQL acceptance
+        working-directory: services/document-service
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/document-write-boundary-postgres.log"
+          go test -tags=integration -count=1 -timeout 20m -v \
+            -run '^TestGRANT012DurableReplayAndMigrationChain$' \
+            ./internal/writegrant | tee "$log"
+          go test -tags=integration -count=1 -timeout 10m -v \
+            -run '^TestMutationPolicyPostgresR1$' \
+            ./internal/repository | tee -a "$log"
+          if ! grep -E -q -- '^--- PASS: TestGRANT012DurableReplayAndMigrationChain( |$)' "$log"; then
+            echo "missing named PASS: --- PASS: TestGRANT012DurableReplayAndMigrationChain"
+            exit 1
+          fi
+          if ! grep -E -q -- '^--- PASS: TestMutationPolicyPostgresR1( |$)' "$log"; then
+            echo "missing named PASS: --- PASS: TestMutationPolicyPostgresR1"
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "document postgres proof contains SKIP or FAIL"
+            exit 1
+          fi
+          grant_required='
+          B1R1-007
+          B1R1-009
+          B1R1-010
+          B1R1-011
+          B1R1-012
+          B1R1-013
+          '
+          for name in $grant_required; do
+            if ! grep -E -q -- "^[[:space:]]*--- PASS: TestGRANT012DurableReplayAndMigrationChain/${name}( |$)" "$log"; then
+              echo "missing named PASS for ${name}"
+              exit 1
+            fi
+          done
+          policy_required='
+          R1-006
+          R1-007
+          R1-008-014
+          R1-015
+          R2-cancel-concurrent
+          R2-archive-concurrent
+          R2-ready-concurrent
+          R2-cancel-invalid
+          R2-archive-invalid
+          R2-ready-invalid
+          R2-ready-without-version
+          R2-cancel-rollback
+          R2-cross-tenant
+          R2-cross-company
+          R2-cancel-replay
+          R2-ready-and-archive
+          R2-legacy-cancel
+          R3-001
+          R3-002
+          R3-003
+          R3-004
+          R3-005
+          R3-006
+          R3-007
+          R3-008
+          R3-009
+          '
+          for name in $policy_required; do
+            if ! grep -E -q -- "^[[:space:]]*--- PASS: TestMutationPolicyPostgresR1/${name}( |$)" "$log"; then
+              echo "missing named PASS for ${name}"
+              exit 1
+            fi
+          done
+          if ! grep -F -q -- 'EXTERNAL_POSTGRES_MODE=ENFORCED' "$log"; then
+            echo "missing external postgres mode evidence"
+            exit 1
+          fi
+          if ! grep -F -q -- 'EMBEDDED_POSTGRES_FALLBACK=REJECTED' "$log"; then
+            echo "missing embedded fallback rejection evidence"
+            exit 1
+          fi
+          if [ "$(grep -F -c -- 'OWNED_DATABASE_CLEANUP=SUCCESS' "$log")" -lt 2 ]; then
+            echo "missing owned database cleanup success line"
+            exit 1
+          fi
+
   company-relationship-foundation-postgres:
     name: company-relationship-foundation-postgres
     runs-on: ubuntu-latest
