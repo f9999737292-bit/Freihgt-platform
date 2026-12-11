@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic PWAPT-001..032 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
+# Synthetic PWAPT-001..033 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
 set -euo pipefail
 
 ACTION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -118,6 +118,64 @@ EOF
   cat >"${FIXTURES}/no-ubuntu-source/etc/apt/sources.list" <<'EOF'
 deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main
 EOF
+
+  # GitHub Actions ubuntu-26.04: deb822 stanzas use mirror+file per runner-images configure-apt-sources.sh.
+  mkdir -p "${FIXTURES}/runner-github-ubuntu26/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/runner-github-ubuntu26/etc/os-release"
+  : >"${FIXTURES}/runner-github-ubuntu26/etc/apt/sources.list"
+  cat >"${FIXTURES}/runner-github-ubuntu26/etc/apt/apt-mirrors.txt" <<'EOF'
+http://azure.archive.ubuntu.com/ubuntu/	priority:1
+https://archive.ubuntu.com/ubuntu/	priority:2
+https://security.ubuntu.com/ubuntu/	priority:3
+EOF
+  cat >"${FIXTURES}/runner-github-ubuntu26/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+Types: deb
+URIs: mirror+file:/etc/apt/apt-mirrors.txt
+Suites: resolute resolute-updates resolute-backports
+Components: main universe restricted multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: mirror+file:/etc/apt/apt-mirrors.txt
+Suites: resolute-security
+Components: main universe restricted multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+
+  mkdir -p "${FIXTURES}/runner-github-mirror-spoof/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/runner-github-mirror-spoof/etc/os-release"
+  : >"${FIXTURES}/runner-github-mirror-spoof/etc/apt/sources.list"
+  cat >"${FIXTURES}/runner-github-mirror-spoof/etc/apt/apt-mirrors.txt" <<'EOF'
+https://packages.microsoft.com/ubuntu/26.04/prod	priority:1
+EOF
+  cat >"${FIXTURES}/runner-github-mirror-spoof/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+Types: deb
+URIs: mirror+file:/etc/apt/apt-mirrors.txt
+Suites: resolute
+Components: main
+EOF
+
+  mkdir -p "${FIXTURES}/runner-github-empty-mirrors/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/runner-github-empty-mirrors/etc/os-release"
+  : >"${FIXTURES}/runner-github-empty-mirrors/etc/apt/sources.list"
+  : >"${FIXTURES}/runner-github-empty-mirrors/etc/apt/apt-mirrors.txt"
+  cat >"${FIXTURES}/runner-github-empty-mirrors/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+Types: deb
+URIs: mirror+file:/etc/apt/apt-mirrors.txt
+Suites: resolute
+Components: main
+EOF
+
+  mkdir -p "${FIXTURES}/runner-github-aws-mirror/etc/apt/sources.list.d"
+  cp "${FIXTURES}/healthy/etc/os-release" "${FIXTURES}/runner-github-aws-mirror/etc/os-release"
+  : >"${FIXTURES}/runner-github-aws-mirror/etc/apt/sources.list"
+  cat >"${FIXTURES}/runner-github-aws-mirror/etc/apt/apt-mirrors.txt" <<'EOF'
+http://us-east-2.ec2.archive.ubuntu.com/ubuntu/	priority:1
+https://archive.ubuntu.com/ubuntu/	priority:2
+https://security.ubuntu.com/ubuntu/	priority:3
+EOF
+  cp "${FIXTURES}/runner-github-ubuntu26/etc/apt/sources.list.d/ubuntu.sources" \
+    "${FIXTURES}/runner-github-aws-mirror/etc/apt/sources.list.d/ubuntu.sources"
 }
 setup_fixtures
 
@@ -217,6 +275,14 @@ case "${PWAPT_SCENARIO:-}" in
   timing_prod_slow|slow_update_85)
     echo "E: Failed to fetch (timing_prod_slow)" >&2
     exit 100
+    ;;
+  success_after_deadline)
+    if [[ "${1:-}" == "update" && -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
+      cur="$(cat "${PWAPT_CLOCK_FILE}")"
+      echo $((cur + ${PWAPT_TOTAL_BUDGET_SEC:-240} + 5)) >"${PWAPT_CLOCK_FILE}"
+    fi
+    echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
+    exit 0
     ;;
   healthy|missing_candidates)
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
@@ -424,6 +490,17 @@ else
   tail -n 10 /tmp/pwapt-032.err
   fail=$((fail + 1))
 fi
+
+run_case "033" 0 "healthy" "runner-github-ubuntu26"
+run_case "034" 0 "healthy" "runner-github-aws-mirror"
+run_case "035" 1 "healthy" "runner-github-mirror-spoof"
+run_case "036" 1 "healthy" "runner-github-empty-mirrors"
+
+export PWAPT_TOTAL_BUDGET_SEC=15
+export PWAPT_SCENARIO="success_after_deadline"
+run_case "037" 1 "success_after_deadline" "healthy" 0
+export PWAPT_TOTAL_BUDGET_SEC=120
+export PWAPT_SCENARIO="healthy"
 
 echo "PWAPT_SUMMARY pass=${pass} fail=${fail} not_run=${not_run}"
 if [[ "$fail" -ne 0 ]]; then

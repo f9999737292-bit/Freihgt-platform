@@ -14,6 +14,47 @@ pwapt_is_supported_ubuntu_archive_host() {
   if [[ "$host" =~ ^[a-z][a-z]\.archive\.ubuntu\.com$ ]]; then
     return 0
   fi
+  # GitHub-hosted Ubuntu runners (AWS) use regional EC2 archive mirrors in apt-mirrors.txt.
+  if [[ "$host" =~ ^[a-z0-9-]+\.ec2\.archive\.ubuntu\.com$ ]]; then
+    return 0
+  fi
+  return 1
+}
+
+etc_apt_apt_mirrors_txt() { echo "${ROOT_PREFIX}/etc/apt/apt-mirrors.txt"; }
+
+pwapt_validate_apt_mirror_list_file() {
+  local file=$1
+  local line url host
+  [[ -f "$file" && -r "$file" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    [[ -z "$line" ]] && continue
+    url="${line%%[[:space:]]*}"
+    host="$(pwapt_uri_host "$url")" || continue
+    if pwapt_is_supported_ubuntu_archive_host "$host"; then
+      return 0
+    fi
+  done <"$file"
+  return 1
+}
+
+# Trusted when URI is a direct official archive or GitHub runner mirror+file indirection.
+pwapt_uri_is_trusted_archive() {
+  local uri=$1
+  if [[ "$uri" =~ ^mirror\+file: ]]; then
+    local path="${uri#mirror+file:}"
+    [[ "$path" == /* ]] || return 1
+    local mirror_file="${ROOT_PREFIX}${path}"
+    pwapt_validate_apt_mirror_list_file "$mirror_file"
+    return $?
+  fi
+  local host
+  host="$(pwapt_uri_host "$uri")" || return 1
+  if pwapt_is_supported_ubuntu_archive_host "$host"; then
+    return 0
+  fi
   return 1
 }
 
@@ -39,9 +80,7 @@ pwapt_validate_traditional_line() {
   read -r type uri suite _ <<<"$line"
   [[ "$type" != "deb" && "$type" != "deb-src" ]] && return 2
   [[ -z "$uri" || -z "$suite" ]] && return 1
-  local host
-  host="$(pwapt_uri_host "$uri")" || return 1
-  if pwapt_is_supported_ubuntu_archive_host "$host"; then
+  if pwapt_uri_is_trusted_archive "$uri"; then
     return 0
   fi
   return 1
@@ -81,8 +120,7 @@ pwapt_validate_deb822_file() {
       return 0
     fi
     for uri in $stanza_uris; do
-      host="$(pwapt_uri_host "$uri")" || continue
-      if pwapt_is_supported_ubuntu_archive_host "$host"; then
+      if pwapt_uri_is_trusted_archive "$uri"; then
         found_active=0
         break
       fi

@@ -212,6 +212,7 @@ run_apt_update() {
     return 1
   fi
   ATTEMPT_UPDATE_SUCCEEDED=1
+  require_remaining_budget 1
   if [[ -n "${PWAPT_STATE_DIR:-}" ]]; then
     mkdir -p "${PWAPT_STATE_DIR}"
     date +%s >"${PWAPT_STATE_DIR}/last_successful_update_epoch"
@@ -282,6 +283,7 @@ main() {
     fi
     log "PWAPT: readiness attempt ${attempt}/${MAX_ATTEMPTS} (remaining=$(remaining_budget_sec)s)"
     if attempt_readiness; then
+      require_remaining_budget 1
       log "PWAPT: readiness established on attempt ${attempt} (elapsed=$(deadline_elapsed_sec)s monotonic_source=${DEADLINE_CLOCK_SOURCE})"
       exit 0
     fi

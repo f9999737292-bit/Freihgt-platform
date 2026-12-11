@@ -2,7 +2,7 @@
 
 ## Runtime proof
 
-- Git Bash **synthetic** simulations (PWAPT-001..032) are **not** Linux GitHub Actions runner proof.
+- Git Bash **synthetic** simulations (PWAPT-001..037) are **not** Linux GitHub Actions runner proof.
 - **Hosted exact-head pilot CI** on `ubuntu-latest` is required before broad rollout.
 
 ## Playwright install coupling
