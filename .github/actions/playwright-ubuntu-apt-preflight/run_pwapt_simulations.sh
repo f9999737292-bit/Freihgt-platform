@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic PWAPT-001..033 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
+# Synthetic PWAPT-001..039 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
 set -euo pipefail
 
 ACTION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -284,6 +284,15 @@ case "${PWAPT_SCENARIO:-}" in
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
     ;;
+  apt_permission_denied)
+    if [[ -z "${PWAPT_SUDO_INVOKED:-}" && "$*" == *update* ]]; then
+      echo "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)" >&2
+      echo "E: Unable to lock directory /var/lib/apt/lists/" >&2
+      exit 100
+    fi
+    echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
+    exit 0
+    ;;
   healthy|missing_candidates)
     echo "Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease"
     exit 0
@@ -340,6 +349,17 @@ fi
 echo 'APT::Update::Error-Mode "any";'
 MOCK
 
+cat >"${MOCK_BIN}/sudo" <<'MOCK'
+#!/usr/bin/env bash
+while [[ $# -gt 0 && "$1" == "-n" ]]; do
+  shift
+done
+if [[ "${1:-}" == "true" ]]; then
+  exit 0
+fi
+export PWAPT_SUDO_INVOKED=1
+exec "$@"
+MOCK
 chmod +x "${MOCK_BIN}/"*
 
 for cmd in grep awk sed; do
@@ -501,6 +521,17 @@ export PWAPT_SCENARIO="success_after_deadline"
 run_case "037" 1 "success_after_deadline" "healthy" 0
 export PWAPT_TOTAL_BUDGET_SEC=120
 export PWAPT_SCENARIO="healthy"
+unset PWAPT_SIMULATE_NON_ROOT PWAPT_DISABLE_SUDO PWAPT_SUDO_INVOKED
+
+export PWAPT_SIMULATE_NON_ROOT=1
+export PWAPT_DISABLE_SUDO=1
+export PWAPT_SCENARIO="apt_permission_denied"
+run_case "038" 1 "apt_permission_denied" "healthy"
+unset PWAPT_DISABLE_SUDO
+
+export PWAPT_SCENARIO="apt_permission_denied"
+run_case "039" 0 "apt_permission_denied" "runner-github-ubuntu26"
+unset PWAPT_SIMULATE_NON_ROOT PWAPT_SCENARIO PWAPT_SUDO_INVOKED
 
 echo "PWAPT_SUMMARY pass=${pass} fail=${fail} not_run=${not_run}"
 if [[ "$fail" -ne 0 ]]; then

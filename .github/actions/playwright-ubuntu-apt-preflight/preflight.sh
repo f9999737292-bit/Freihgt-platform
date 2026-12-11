@@ -103,6 +103,40 @@ command_path() {
   command -v "$name"
 }
 
+pwapt_effective_uid() {
+  if [[ -n "${PWAPT_SIMULATE_NON_ROOT:-}" ]]; then
+    echo 1000
+    return 0
+  fi
+  id -u 2>/dev/null || echo 1
+}
+
+# GitHub-hosted runners run steps as an unprivileged user; apt index updates require elevation.
+pwapt_sudo_available() {
+  [[ "${PWAPT_DISABLE_SUDO:-}" == "1" ]] && return 1
+  local sudo_cmd
+  sudo_cmd="$(command_path sudo 2>/dev/null)" || return 1
+  [[ -n "$sudo_cmd" && -x "$sudo_cmd" ]] || return 1
+  env "${APT_LOCALE[@]}" "$sudo_cmd" -n true >/dev/null 2>&1
+}
+
+pwapt_run_privileged() {
+  if [[ "$(pwapt_effective_uid)" -eq 0 ]]; then
+    env "${APT_LOCALE[@]}" "$@"
+    return $?
+  fi
+  if pwapt_sudo_available; then
+    if [[ -z "${PWAPT_SUDO_LOGGED:-}" ]]; then
+      PWAPT_SUDO_LOGGED=1
+      log "PWAPT: non-root runner; privileged apt via sudo -n"
+    fi
+    env "${APT_LOCALE[@]}" "$(command_path sudo)" -n env "${APT_LOCALE[@]}" "$@"
+    return $?
+  fi
+  env "${APT_LOCALE[@]}" "$@"
+  return $?
+}
+
 require_commands() {
   local missing=()
   local c
@@ -152,7 +186,7 @@ apt_error_mode_supported() {
   apt_get="$(command_path apt-get)"
   probe_log="$(mktemp -t pwapt-apt-probe.XXXXXX)"
   set +e
-  env "${APT_LOCALE[@]}" "$apt_get" -o APT::Update::Error-Mode=any -s update >/dev/null 2>"$probe_log"
+  pwapt_run_privileged "$apt_get" -o APT::Update::Error-Mode=any -s update >/dev/null 2>"$probe_log"
   local prc=$?
   set -e
   if grep -qiE 'unknown option|E: Option|unrecognized option' "$probe_log"; then
@@ -186,7 +220,7 @@ run_apt_update() {
 
   local update_rc=0
   set +e
-  env "${APT_LOCALE[@]}" timeout --preserve-status "${effective_timeout}" \
+  pwapt_run_privileged timeout --preserve-status "${effective_timeout}" \
     "$apt_get" -o Acquire::Retries=2 "${err_flag[@]}" update 2>&1 | tee "$log_file"
   update_rc="${PIPESTATUS[0]:-$?}"
   set -e

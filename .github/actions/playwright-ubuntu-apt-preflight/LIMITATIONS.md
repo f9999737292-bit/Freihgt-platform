@@ -2,7 +2,8 @@
 
 ## Runtime proof
 
-- Git Bash **synthetic** simulations (PWAPT-001..037) are **not** Linux GitHub Actions runner proof.
+- Git Bash **synthetic** simulations (PWAPT-001..039) are **not** Linux GitHub Actions runner proof.
+- Production runners invoke `apt-get update` via passwordless `sudo -n` when the step user is non-root.
 - **Hosted exact-head pilot CI** on `ubuntu-latest` is required before broad rollout.
 
 ## Playwright install coupling
