@@ -28,29 +28,51 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=source_validate.sh
 source "${SCRIPT_DIR}/source_validate.sh"
 
-DEADLINE_START_EPOCH=0
+DEADLINE_START_TICK=0
+DEADLINE_CLOCK_SOURCE=""
 ATTEMPT_UPDATE_SUCCEEDED=0
 
 log() { printf '%s\n' "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 
-now_epoch() {
+# Monotonic execution tick (seconds). Linux runners use /proc/uptime; simulations use PWAPT_CLOCK_FILE.
+tick_monotonic_sec() {
   if [[ -n "${PWAPT_CLOCK_FILE:-}" && -f "${PWAPT_CLOCK_FILE}" ]]; then
     cat "${PWAPT_CLOCK_FILE}"
     return 0
   fi
-  if [[ -n "${PWAPT_CLOCK_NOW:-}" ]]; then
-    echo "${PWAPT_CLOCK_NOW}"
+  if [[ -r /proc/uptime ]]; then
+    awk '{printf "%.0f\n", $1}' /proc/uptime
     return 0
+  fi
+  if [[ -z "${PWAPT_WALL_CLOCK_FALLBACK_LOGGED:-}" ]]; then
+    PWAPT_WALL_CLOCK_FALLBACK_LOGGED=1
+    log "PWAPT: monotonic clock unavailable; using date +%s fallback (vulnerable to wall-clock skew)"
   fi
   date +%s
 }
 
+deadline_clock_source_name() {
+  if [[ -n "${PWAPT_CLOCK_FILE:-}" ]]; then
+    echo "PWAPT_CLOCK_FILE"
+  elif [[ -r /proc/uptime ]]; then
+    echo "/proc/uptime"
+  else
+    echo "date +%s fallback"
+  fi
+}
+
+deadline_elapsed_sec() {
+  local now
+  now="$(tick_monotonic_sec)"
+  echo $((now - DEADLINE_START_TICK))
+}
+
 remaining_budget_sec() {
-  local now elapsed
-  now="$(now_epoch)"
-  elapsed=$((now - DEADLINE_START_EPOCH))
-  echo $((TOTAL_BUDGET_SEC - elapsed))
+  local elapsed rem
+  elapsed="$(deadline_elapsed_sec)"
+  rem=$((TOTAL_BUDGET_SEC - elapsed))
+  echo "$rem"
 }
 
 require_remaining_budget() {
@@ -58,7 +80,7 @@ require_remaining_budget() {
   local rem
   rem="$(remaining_budget_sec)"
   if ((rem < min)); then
-    die "total preflight budget exhausted (${rem}s remaining of ${TOTAL_BUDGET_SEC}s wall-clock budget)"
+    die "total preflight execution budget exhausted (${rem}s remaining of ${TOTAL_BUDGET_SEC}s)"
   fi
 }
 
@@ -238,14 +260,9 @@ attempt_readiness() {
 
 main() {
   local attempt sleep_sec rem
-  DEADLINE_START_EPOCH="$(now_epoch)"
-  local clock_source="date +%s"
-  if [[ -n "${PWAPT_CLOCK_FILE:-}" ]]; then
-    clock_source="PWAPT_CLOCK_FILE"
-  elif [[ -n "${PWAPT_CLOCK_NOW:-}" ]]; then
-    clock_source="PWAPT_CLOCK_NOW"
-  fi
-  log "PWAPT: deadline start epoch=${DEADLINE_START_EPOCH} budget=${TOTAL_BUDGET_SEC}s clock_source=${clock_source}"
+  DEADLINE_START_TICK="$(tick_monotonic_sec)"
+  DEADLINE_CLOCK_SOURCE="$(deadline_clock_source_name)"
+  log "PWAPT: deadline start tick=${DEADLINE_START_TICK} budget=${TOTAL_BUDGET_SEC}s monotonic_source=${DEADLINE_CLOCK_SOURCE}"
   require_commands
   validate_ubuntu_context
 
@@ -265,7 +282,7 @@ main() {
     fi
     log "PWAPT: readiness attempt ${attempt}/${MAX_ATTEMPTS} (remaining=$(remaining_budget_sec)s)"
     if attempt_readiness; then
-      log "PWAPT: readiness established on attempt ${attempt} (elapsed=$(( $(now_epoch) - DEADLINE_START_EPOCH ))s)"
+      log "PWAPT: readiness established on attempt ${attempt} (elapsed=$(deadline_elapsed_sec)s monotonic_source=${DEADLINE_CLOCK_SOURCE})"
       exit 0
     fi
     log "PWAPT: attempt ${attempt} failed"

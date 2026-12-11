@@ -2,7 +2,7 @@
 
 ## Runtime proof
 
-- Git Bash **synthetic** simulations (PWAPT-001..024) are **not** Linux GitHub Actions runner proof.
+- Git Bash **synthetic** simulations (PWAPT-001..032) are **not** Linux GitHub Actions runner proof.
 - **Hosted exact-head pilot CI** on `ubuntu-latest` is required before broad rollout.
 
 ## Playwright install coupling
@@ -32,8 +32,11 @@
 ## Deadlines and subprocesses
 
 - Production defaults: **3** attempts, **90s** per-attempt timeout (capped by remaining budget), **240s** total budget, backoff **5s/12s** (capped by remaining budget).
-- Deadline starts at preflight `main()` entry (epoch clock / fake `PWAPT_CLOCK_NOW` in tests).
+- Deadline starts at preflight `main()` entry.
+- **Monotonic source:** `/proc/uptime` on Linux GitHub runners; `PWAPT_CLOCK_FILE` in simulations. Budget does **not** use wall `date +%s` when monotonic sources are available.
+- If neither monotonic source exists, a logged `date +%s` fallback is used (skew-vulnerable; not expected on `ubuntu-latest`).
 - `timeout --preserve-status` exit **124** is treated as failure; kill scheduling may add small tolerance beyond the nominal cap.
+- Acceptance classes: **SOURCE_ACCEPTANCE** (structured parsing), **SYNTHETIC_TEST_ACCEPTANCE** (mocked PWAPT), **REAL_LINUX_RUNTIME_ACCEPTANCE** (hosted CI only).
 
 ## Reliability debt
 

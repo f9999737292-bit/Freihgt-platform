@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Synthetic PWAPT-001..024 (mocked apt, fixtures, fake clock).
+# Synthetic PWAPT-001..032 (mocked apt, fixtures, monotonic PWAPT_CLOCK_FILE).
 set -euo pipefail
 
 ACTION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -366,6 +366,64 @@ run_case "023" 1 "error_mode_unsupported" "healthy"
 
 export PWAPT_SCENARIO="timeout_kill_grace"
 run_case "024" 1 "timeout_kill_grace" "healthy"
+
+# Monotonic deadline vs wall-clock skew (budget uses PWAPT_CLOCK_FILE only).
+cat >"${MOCK_BIN}/date" <<'MOCK'
+#!/usr/bin/env bash
+# Simulated backward/forward wall clock; must not affect budget when CLOCK_FILE drives monotonic ticks.
+state="${PWAPT_STATE_DIR}/wall_epoch"
+cur=1000
+if [[ -f "$state" ]]; then cur="$(cat "$state")"; fi
+case "${PWAPT_SCENARIO:-}" in
+  wall_backward) cur=$((cur - 500)) ;;
+  wall_forward) cur=$((cur + 9999)) ;;
+esac
+echo "$cur" >"$state"
+echo "$cur"
+MOCK
+chmod +x "${MOCK_BIN}/date"
+export PATH="${MOCK_BIN}:/usr/bin:/bin:/mingw64/bin"
+
+export PWAPT_SCENARIO="wall_backward"
+export PWAPT_TOTAL_BUDGET_SEC=60
+run_case "025" 1 "timing_prod_slow" "healthy" 5000
+
+export PWAPT_SCENARIO="wall_forward"
+run_case "026" 1 "timing_prod_slow" "healthy" 6000
+export PWAPT_TOTAL_BUDGET_SEC=120
+
+run_case "027" 0 "healthy" "healthy"
+export PWAPT_TOTAL_BUDGET_SEC=12
+export PWAPT_SCENARIO="apt_update_fail"
+run_case "028" 1 "apt_update_fail" "healthy" 7000
+export PWAPT_TOTAL_BUDGET_SEC=120
+
+run_case "029" 0 "transient_then_ok" "healthy"
+run_case "030" 1 "timeout_kill_grace" "healthy"
+export PWAPT_MAX_ATTEMPTS=3
+export PWAPT_PER_ATTEMPT_TIMEOUT_SEC=90
+export PWAPT_TOTAL_BUDGET_SEC=240
+export PWAPT_SCENARIO="timing_prod_slow"
+run_case "031" 1 "timing_prod_slow" "healthy" 8000
+
+export PWAPT_TEST_ROOT="${FIXTURES}/healthy"
+export PWAPT_SCENARIO="healthy"
+export PWAPT_STATE_DIR="${ACTION_DIR}/tests/state-032"
+rm -rf "${PWAPT_STATE_DIR}"; mkdir -p "${PWAPT_STATE_DIR}"
+export PWAPT_CLOCK_FILE="${PWAPT_STATE_DIR}/clock"
+echo 9000 >"${PWAPT_CLOCK_FILE}"
+set +e
+bash "$PREFLIGHT" >/tmp/pwapt-032.out 2>/tmp/pwapt-032.err
+rc=$?
+set -e
+if [[ "$rc" -eq 0 ]] && LC_ALL=C grep -q 'monotonic_source=PWAPT_CLOCK_FILE' /tmp/pwapt-032.err; then
+  echo "PWAPT-032: PASS exit=${rc}"
+  pass=$((pass + 1))
+else
+  echo "PWAPT-032: FAIL rc=${rc}"
+  tail -n 10 /tmp/pwapt-032.err
+  fail=$((fail + 1))
+fi
 
 echo "PWAPT_SUMMARY pass=${pass} fail=${fail} not_run=${not_run}"
 if [[ "$fail" -ne 0 ]]; then
