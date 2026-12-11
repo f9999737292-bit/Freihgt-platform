@@ -268,6 +268,8 @@ func startIsolatedPostgres(t *testing.T, ctx context.Context) string {
 	}
 	t.Log("EXTERNAL_POSTGRES_MODE=ENFORCED")
 	t.Log("EMBEDDED_POSTGRES_FALLBACK=REJECTED")
+	t.Log("ASSIGNED_POSTGRES_CLUSTER=" + owned.Cluster)
+	t.Log("ASSIGNED_POSTGRES_ENDPOINT=" + owned.Endpoint)
 	t.Cleanup(func() {
 		if err := owned.Cleanup(context.Background()); err != nil {
 			t.Errorf("owned database cleanup: %v", err)

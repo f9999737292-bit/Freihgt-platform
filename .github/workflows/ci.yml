@@ -149,7 +149,7 @@ jobs:
     name: document-write-boundary-postgres-integration
     runs-on: ubuntu-latest
     services:
-      postgres:
+      postgres-grant:
         image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: rfx_test
@@ -162,9 +162,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      postgres-policy:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: rfx_test
+          POSTGRES_PASSWORD: rfx_test
+          POSTGRES_DB: freight_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       CI: true
-      TEST_DATABASE_URL: postgres://rfx_test:rfx_test@localhost:5432/freight_test?sslmode=disable
       REQUIRE_TEST_DATABASE: "1"
     steps:
       - name: Checkout
@@ -182,22 +194,27 @@ jobs:
         working-directory: services/document-service
         run: |
           set -o pipefail
-          log="${RUNNER_TEMP}/document-write-boundary-postgres.log"
-          go test -tags=integration -count=1 -timeout 20m -v \
+          grant_log="${RUNNER_TEMP}/document-grant-postgres.log"
+          policy_log="${RUNNER_TEMP}/document-policy-postgres.log"
+          grant_url='postgres://rfx_test:rfx_test@localhost:5432/freight_test?sslmode=disable'
+          policy_url='postgres://rfx_test:rfx_test@localhost:5433/freight_test?sslmode=disable'
+          TEST_DATABASE_CLUSTER=grant TEST_DATABASE_URL="$grant_url" \
+            go test -tags=integration -count=1 -timeout 20m -v \
             -run '^TestGRANT012DurableReplayAndMigrationChain$' \
-            ./internal/writegrant | tee "$log"
-          go test -tags=integration -count=1 -timeout 10m -v \
+            ./internal/writegrant | tee "$grant_log"
+          TEST_DATABASE_CLUSTER=policy TEST_DATABASE_URL="$policy_url" \
+            go test -tags=integration -count=1 -timeout 10m -v \
             -run '^TestMutationPolicyPostgresR1$' \
-            ./internal/repository | tee -a "$log"
-          if ! grep -E -q -- '^--- PASS: TestGRANT012DurableReplayAndMigrationChain( |$)' "$log"; then
+            ./internal/repository | tee "$policy_log"
+          if ! grep -E -q -- '^--- PASS: TestGRANT012DurableReplayAndMigrationChain( |$)' "$grant_log"; then
             echo "missing named PASS: --- PASS: TestGRANT012DurableReplayAndMigrationChain"
             exit 1
           fi
-          if ! grep -E -q -- '^--- PASS: TestMutationPolicyPostgresR1( |$)' "$log"; then
+          if ! grep -E -q -- '^--- PASS: TestMutationPolicyPostgresR1( |$)' "$policy_log"; then
             echo "missing named PASS: --- PASS: TestMutationPolicyPostgresR1"
             exit 1
           fi
-          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$grant_log" "$policy_log"; then
             echo "document postgres proof contains SKIP or FAIL"
             exit 1
           fi
@@ -210,7 +227,7 @@ jobs:
           B1R1-013
           '
           for name in $grant_required; do
-            if ! grep -E -q -- "^[[:space:]]*--- PASS: TestGRANT012DurableReplayAndMigrationChain/${name}( |$)" "$log"; then
+            if ! grep -E -q -- "^[[:space:]]*--- PASS: TestGRANT012DurableReplayAndMigrationChain/${name}( |$)" "$grant_log"; then
               echo "missing named PASS for ${name}"
               exit 1
             fi
@@ -244,21 +261,37 @@ jobs:
           R3-009
           '
           for name in $policy_required; do
-            if ! grep -E -q -- "^[[:space:]]*--- PASS: TestMutationPolicyPostgresR1/${name}( |$)" "$log"; then
+            if ! grep -E -q -- "^[[:space:]]*--- PASS: TestMutationPolicyPostgresR1/${name}( |$)" "$policy_log"; then
               echo "missing named PASS for ${name}"
               exit 1
             fi
           done
-          if ! grep -F -q -- 'EXTERNAL_POSTGRES_MODE=ENFORCED' "$log"; then
+          if ! grep -F -q -- 'EXTERNAL_POSTGRES_MODE=ENFORCED' "$grant_log" || ! grep -F -q -- 'EXTERNAL_POSTGRES_MODE=ENFORCED' "$policy_log"; then
             echo "missing external postgres mode evidence"
             exit 1
           fi
-          if ! grep -F -q -- 'EMBEDDED_POSTGRES_FALLBACK=REJECTED' "$log"; then
+          if ! grep -F -q -- 'EMBEDDED_POSTGRES_FALLBACK=REJECTED' "$grant_log" || ! grep -F -q -- 'EMBEDDED_POSTGRES_FALLBACK=REJECTED' "$policy_log"; then
             echo "missing embedded fallback rejection evidence"
             exit 1
           fi
-          if [ "$(grep -F -c -- 'OWNED_DATABASE_CLEANUP=SUCCESS' "$log")" -lt 2 ]; then
-            echo "missing owned database cleanup success line"
+          if ! grep -F -q -- 'ASSIGNED_POSTGRES_CLUSTER=grant' "$grant_log" || ! grep -F -q -- 'ASSIGNED_POSTGRES_ENDPOINT=localhost:5432' "$grant_log"; then
+            echo "grant parent did not stay on its assigned cluster"
+            exit 1
+          fi
+          if ! grep -F -q -- 'ASSIGNED_POSTGRES_CLUSTER=policy' "$policy_log" || ! grep -F -q -- 'ASSIGNED_POSTGRES_ENDPOINT=localhost:5433' "$policy_log"; then
+            echo "mutation policy parent did not stay on its assigned cluster"
+            exit 1
+          fi
+          if grep -F -q -- 'ASSIGNED_POSTGRES_ENDPOINT=localhost:5433' "$grant_log" || grep -F -q -- 'ASSIGNED_POSTGRES_ENDPOINT=localhost:5432' "$policy_log"; then
+            echo "mandatory parent reused the other PostgreSQL cluster"
+            exit 1
+          fi
+          if ! grep -F -q -- 'OWNED_DATABASE_CLEANUP=SUCCESS' "$grant_log"; then
+            echo "missing grant owned database cleanup success line"
+            exit 1
+          fi
+          if ! grep -F -q -- 'OWNED_DATABASE_CLEANUP=SUCCESS' "$policy_log"; then
+            echo "missing mutation policy owned database cleanup success line"
             exit 1
           fi
 
