@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/freight-platform/contract-rate-service v0.0.0
+	github.com/freight-platform/document-service v0.0.0
 	github.com/freight-platform/shared-go v0.0.0
 	github.com/go-chi/chi/v5 v5.2.1
 	github.com/golang-jwt/jwt/v5 v5.2.2
@@ -35,3 +36,5 @@ require (
 replace github.com/freight-platform/shared-go => ../../packages/shared-go
 
 replace github.com/freight-platform/contract-rate-service => ../contract-rate-service
+
+replace github.com/freight-platform/document-service => ../document-service

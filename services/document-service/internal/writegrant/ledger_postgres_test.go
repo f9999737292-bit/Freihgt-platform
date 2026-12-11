@@ -1,9 +1,10 @@
+//go:build integration
+
 package writegrant
 
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fergusstrange/embedded-postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/freight-platform/document-service/internal/platform/database"
+	"github.com/freight-platform/document-service/internal/securityacceptance"
 	"github.com/freight-platform/shared-go/writeauthority"
 )
 
@@ -205,7 +206,7 @@ func applicationURL(admin string) string {
 	if err != nil {
 		return admin
 	}
-	return fmt.Sprintf("postgres://document_app:document_app@%s:%d/%s?sslmode=disable", cfg.Host, cfg.Port, cfg.Database)
+	return fmt.Sprintf("postgres://document_app:document_app@%s:%d/%s?sslmode=disable", loopbackHost(cfg.Host), cfg.Port, cfg.Database)
 }
 
 func createDocumentApp(ctx context.Context, adminURL string) error {
@@ -261,28 +262,29 @@ func withTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) erro
 
 func startIsolatedPostgres(t *testing.T, ctx context.Context) string {
 	t.Helper()
-	if admin := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")); admin != "" && os.Getenv("REQUIRE_TEST_DATABASE") == "1" {
-		name := "b1_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-		if err := execAdmin(ctx, admin, "CREATE DATABASE "+name); err != nil {
-			t.Fatal(err)
+	owned, err := securityacceptance.CreateOwnedDatabase(ctx)
+	if err != nil {
+		t.Fatalf("external postgres contract: %v", err)
+	}
+	t.Log("EXTERNAL_POSTGRES_MODE=ENFORCED")
+	t.Log("EMBEDDED_POSTGRES_FALLBACK=REJECTED")
+	t.Log("ASSIGNED_POSTGRES_CLUSTER=" + owned.Cluster)
+	t.Log("ASSIGNED_POSTGRES_ENDPOINT=" + owned.Endpoint)
+	t.Cleanup(func() {
+		if err := owned.Cleanup(context.Background()); err != nil {
+			t.Errorf("owned database cleanup: %v", err)
+			return
 		}
-		t.Cleanup(func() { _ = execAdmin(context.Background(), admin, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)") })
-		return replaceDB(admin, name)
+		t.Log("OWNED_DATABASE_CLEANUP=SUCCESS")
+	})
+	return owned.URL
+}
+
+func loopbackHost(host string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		return "[" + host + "]"
 	}
-	port := freePort(t)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(port).
-		RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).
-		DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("freight_b1").
-		Username("freight").
-		Password("freight").
-		Version(embeddedpostgres.V16))
-	if err := pg.Start(); err != nil {
-		t.Fatalf("start embedded postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	return fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/freight_b1?sslmode=disable", port)
+	return host
 }
 
 func applyMigrationFiles(ctx context.Context, url, pattern string) error {
@@ -328,32 +330,4 @@ func execSQLFile(ctx context.Context, url, path string) error {
 
 func migrationsDir() string {
 	return filepath.Clean(filepath.Join("..", "..", "..", "..", "infrastructure", "migrations"))
-}
-
-func execAdmin(ctx context.Context, admin, sql string) error {
-	conn, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		return err
-	}
-	defer conn.Close(ctx)
-	_, err = conn.Exec(ctx, sql)
-	return err
-}
-
-func replaceDB(admin, name string) string {
-	cfg, err := pgx.ParseConfig(admin)
-	if err != nil {
-		return admin
-	}
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", cfg.User, cfg.Password, cfg.Host, cfg.Port, name)
-}
-
-func freePort(t *testing.T) uint32 {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return uint32(ln.Addr().(*net.TCPAddr).Port)
 }

@@ -1,10 +1,11 @@
+//go:build integration
+
 package repository
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fergusstrange/embedded-postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,6 +20,7 @@ import (
 	"github.com/freight-platform/document-service/internal/domain"
 	"github.com/freight-platform/document-service/internal/platform/database"
 	apperrors "github.com/freight-platform/document-service/internal/platform/errors"
+	"github.com/freight-platform/document-service/internal/securityacceptance"
 	"github.com/freight-platform/document-service/internal/writegrant"
 	"github.com/freight-platform/shared-go/writeauthority"
 )
@@ -27,7 +28,7 @@ import (
 func TestMutationPolicyPostgresR1(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	adminURL := startPolicyPostgres(t)
+	adminURL := startPolicyPostgres(t, ctx)
 	if err := applyPolicyMigrations(ctx, adminURL); err != nil {
 		t.Fatal(err)
 	}
@@ -653,27 +654,24 @@ func assertPolicyQuiet(t *testing.T, ctx context.Context, admin *pgxpool.Pool, d
 	}
 }
 
-func startPolicyPostgres(t *testing.T) string {
+func startPolicyPostgres(t *testing.T, ctx context.Context) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	owned, err := securityacceptance.CreateOwnedDatabase(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("external postgres contract: %v", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Port(uint32(port)).
-		RuntimePath(filepath.Join(t.TempDir(), "pg-runtime")).
-		DataPath(filepath.Join(t.TempDir(), "pg-data")).
-		Database("freight_r1").
-		Username("freight").
-		Password("freight").
-		Version(embeddedpostgres.V16))
-	if err := pg.Start(); err != nil {
-		t.Fatalf("start embedded postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Stop() })
-	return fmt.Sprintf("postgres://freight:freight@127.0.0.1:%d/freight_r1?sslmode=disable", port)
+	t.Log("EXTERNAL_POSTGRES_MODE=ENFORCED")
+	t.Log("EMBEDDED_POSTGRES_FALLBACK=REJECTED")
+	t.Log("ASSIGNED_POSTGRES_CLUSTER=" + owned.Cluster)
+	t.Log("ASSIGNED_POSTGRES_ENDPOINT=" + owned.Endpoint)
+	t.Cleanup(func() {
+		if err := owned.Cleanup(context.Background()); err != nil {
+			t.Errorf("owned database cleanup: %v", err)
+			return
+		}
+		t.Log("OWNED_DATABASE_CLEANUP=SUCCESS")
+	})
+	return owned.URL
 }
 
 func applyPolicyMigrations(ctx context.Context, url string) error {
@@ -740,5 +738,9 @@ func policyAppURL(admin string) string {
 	if err != nil {
 		return admin
 	}
-	return fmt.Sprintf("postgres://document_app:document_app@%s:%d/%s?sslmode=disable", cfg.Host, cfg.Port, cfg.Database)
+	host := cfg.Host
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("postgres://document_app:document_app@%s:%d/%s?sslmode=disable", host, cfg.Port, cfg.Database)
 }

@@ -351,7 +351,7 @@ platform-health:
 	@curl -s http://localhost:8083/health && echo
 	@curl -s http://localhost:8084/health && echo
 	@curl -s http://localhost:8085/health && echo
-	@curl -s http://localhost:8086/health && echo
+	@curl -s http://127.0.0.1:8086/health && echo
 	@curl -s http://localhost:8087/health && echo
 	@curl -s http://localhost:8088/health && echo
 
@@ -372,7 +372,7 @@ metrics-check:
 	@curl -sf http://localhost:8083/metrics >/dev/null
 	@curl -sf http://localhost:8084/metrics >/dev/null
 	@curl -sf http://localhost:8085/metrics >/dev/null
-	@curl -sf http://localhost:8086/metrics >/dev/null
+	@curl -sf http://127.0.0.1:8086/metrics >/dev/null
 	@curl -sf http://localhost:8087/metrics >/dev/null
 	@curl -sf http://localhost:8088/metrics >/dev/null
 	@curl -sf http://localhost:8089/metrics >/dev/null 2>/dev/null || echo "Note: read-model metrics on :8089 (profile read-model)"
