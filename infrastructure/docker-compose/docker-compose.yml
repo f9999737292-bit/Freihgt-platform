@@ -170,7 +170,7 @@ services:
       DATABASE_URL: postgres://freight:freight_password@postgres:5432/freight_platform?sslmode=disable
       LOG_LEVEL: info
     ports:
-      - "8086:8086"
+      - "127.0.0.1:8086:8086"
     depends_on:
       postgres:
         condition: service_healthy
