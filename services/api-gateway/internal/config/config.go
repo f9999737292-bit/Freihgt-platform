@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net"
 	"os"
@@ -72,6 +73,9 @@ type Config struct {
 	WriteAuthorityEnabled       bool
 	WriteAuthorityGatewayKID    string
 	WriteAuthorityGatewayKeyPEM string
+	// DocumentOwnershipGatewayToken is the dedicated A2B ownership proof token.
+	// Never reuse the shipment POD token or generic INTERNAL_SERVICE_TOKEN here.
+	DocumentOwnershipGatewayToken string
 }
 
 func Load() (Config, error) {
@@ -224,9 +228,10 @@ func Load() (Config, error) {
 		RfxExcelExchangeEnabled:     parseBool(getEnv("RFX_EXCEL_EXCHANGE_ENABLED", "false")),
 		IntegrationAuthEnabled:      integrationAuthEnabled,
 		IntegrationRateLimitPerMin:  intEnv("INTEGRATION_RATE_LIMIT_PER_MIN", 60),
-		WriteAuthorityEnabled:       parseBool(getEnv("WRITE_AUTHORITY_ENABLED", "false")),
-		WriteAuthorityGatewayKID:    strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_KID")),
-		WriteAuthorityGatewayKeyPEM: strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM")),
+		WriteAuthorityEnabled:         parseBool(getEnv("WRITE_AUTHORITY_ENABLED", "false")),
+		WriteAuthorityGatewayKID:      strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_KID")),
+		WriteAuthorityGatewayKeyPEM:   strings.TrimSpace(os.Getenv("WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM")),
+		DocumentOwnershipGatewayToken: strings.TrimSpace(os.Getenv("DOCUMENT_OWNERSHIP_GATEWAY_TOKEN")),
 	}
 	if err := validateAnalyticsGatewayCaller(cfg.AnalyticsGatewayCallerToken, cfg.InternalServiceToken); err != nil {
 		return Config{}, err
@@ -235,8 +240,39 @@ func Load() (Config, error) {
 		if cfg.WriteAuthorityGatewayKID == "" || cfg.WriteAuthorityGatewayKeyPEM == "" {
 			return Config{}, fmt.Errorf("WRITE_AUTHORITY_GATEWAY_KID and WRITE_AUTHORITY_GATEWAY_PRIVATE_KEY_PEM are required when WRITE_AUTHORITY_ENABLED=true")
 		}
+		if cfg.DocumentOwnershipGatewayToken == "" {
+			return Config{}, fmt.Errorf("DOCUMENT_OWNERSHIP_GATEWAY_TOKEN is required when WRITE_AUTHORITY_ENABLED=true")
+		}
+		if err := validateDocumentOwnershipTokenDistinct(cfg); err != nil {
+			return Config{}, err
+		}
 	}
 	return cfg, nil
+}
+
+// validateDocumentOwnershipTokenDistinct rejects reused Gateway-configured authority credentials.
+// X-Internal-Service-Name is not identity. Token values are never included in the error.
+// Document-service DOCUMENT_OWNERSHIP_GATEWAY_TOKEN must match via deployment validation outside Load().
+func validateDocumentOwnershipTokenDistinct(cfg Config) error {
+	token := strings.TrimSpace(cfg.DocumentOwnershipGatewayToken)
+	if token == "" {
+		return fmt.Errorf("DOCUMENT_OWNERSHIP_GATEWAY_TOKEN is required when WRITE_AUTHORITY_ENABLED=true")
+	}
+	others := []struct {
+		name  string
+		value string
+	}{
+		{name: "INTERNAL_SERVICE_TOKEN", value: cfg.InternalServiceToken},
+		{name: "TRACKING_INTERNAL_SERVICE_TOKEN", value: cfg.TrackingInternalToken},
+		{name: "ANALYTICS_GATEWAY_CALLER_TOKEN", value: cfg.AnalyticsGatewayCallerToken},
+	}
+	for _, other := range others {
+		otherVal := strings.TrimSpace(other.value)
+		if otherVal != "" && subtle.ConstantTimeCompare([]byte(token), []byte(otherVal)) == 1 {
+			return fmt.Errorf("DOCUMENT_OWNERSHIP_GATEWAY_TOKEN must be distinct from %s", other.name)
+		}
+	}
+	return nil
 }
 
 func validateAnalyticsGatewayCaller(callerToken, sharedToken string) error {

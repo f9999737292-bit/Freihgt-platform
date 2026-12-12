@@ -15,6 +15,9 @@ var ErrResourceAuthorityDenied = errors.New("writeauthorityissuer: resource auth
 // proof is not available. Non-create document writes stay fail-closed until that client exists.
 var ErrDocumentResourceAuthorityUnavailable = errors.New("writeauthorityissuer: document resource authority unavailable")
 
+// ErrDocumentResourceAuthorityDenied means document ownership proof rejected the subject.
+var ErrDocumentResourceAuthorityDenied = errors.New("writeauthorityissuer: document resource authority denied")
+
 // ShipmentParentProof is the create-parent proof required by R1 / C1 handoff.
 type ShipmentParentProof struct {
 	ShipmentID      string
@@ -24,15 +27,26 @@ type ShipmentParentProof struct {
 	Authority       string
 }
 
+// DocumentWriteProofRequest is the gateway-local ownership proof query for non-create ops.
+// Operation and optional resource identifiers are required by the A2B contract.
+type DocumentWriteProofRequest struct {
+	TenantID          string
+	CompanyID         string
+	DocumentID        string
+	Operation         string
+	AttachmentID      *string
+	DocumentVersionID *string
+	ShipmentID        *string
+}
+
 // ResourceAuthority verifies server-side shipment parent facts for document.create.
 type ResourceAuthority interface {
 	ProveShipmentParent(ctx context.Context, tenantID, shipmentID, companyID string) (ShipmentParentProof, error)
 }
 
 // DocumentResourceAuthority verifies ownership facts for existing document/attachment mutations.
-// A2A does not ship a document-service ownership client; UnavailableDocumentAuthority fail-closes.
 type DocumentResourceAuthority interface {
-	ProveDocumentWrite(ctx context.Context, tenantID, companyID, documentID string, attachmentID *string) error
+	ProveDocumentWrite(ctx context.Context, req DocumentWriteProofRequest) error
 }
 
 // UnavailableAuthority always fails closed for shipment parent proof.
@@ -45,6 +59,6 @@ func (UnavailableAuthority) ProveShipmentParent(context.Context, string, string,
 // UnavailableDocumentAuthority fails closed for non-create document resource proof.
 type UnavailableDocumentAuthority struct{}
 
-func (UnavailableDocumentAuthority) ProveDocumentWrite(context.Context, string, string, string, *string) error {
+func (UnavailableDocumentAuthority) ProveDocumentWrite(context.Context, DocumentWriteProofRequest) error {
 	return ErrDocumentResourceAuthorityUnavailable
 }
